@@ -4040,25 +4040,31 @@ _tt_link.init_app(app, _types.SimpleNamespace(cosesa_required=cosesa_required, g
 
 
 def _bootstrap_admin():
-    """En un despliegue nuevo (base de datos vacía, sin usuarios) crea el primer
-    administrador a partir de variables de entorno, para poder entrar por
-    primera vez sin acceso a una consola del servidor. No hace nada si ya
-    existe algún usuario, ni si faltan las variables de entorno. Como varios
-    workers de gunicorn pueden llegar acá al mismo tiempo, se ignora el error
-    si otro worker ya insertó el mismo usuario un instante antes."""
-    admin_user = os.environ.get("ADMIN_USERNAME")
-    admin_pass = os.environ.get("ADMIN_PASSWORD")
+    """Administrador de rescate definido en las variables de entorno de Render
+    (ADMIN_USERNAME y ADMIN_PASSWORD). Al arrancar:
+    - si ese usuario no existe, se crea como administrador;
+    - si existe, se le pone esa contraseña y el rol de administrador.
+    Así, si se pierde la clave, alcanza con cambiar ADMIN_PASSWORD en Render
+    (Render reinicia la app sola al guardar). No hace nada si faltan las variables.
+    Como varios workers pueden llegar acá a la vez, se ignora el error si otro ya
+    insertó el usuario un instante antes."""
+    admin_user = (os.environ.get("ADMIN_USERNAME") or "").strip()
+    admin_pass = (os.environ.get("ADMIN_PASSWORD") or "").strip()
     if not (admin_user and admin_pass):
         return
     db = get_db()
     try:
-        existe_alguno = db.execute("SELECT 1 FROM usuarios LIMIT 1").fetchone()
-        if existe_alguno is not None:
-            return
-        db.execute(
-            "INSERT INTO usuarios (nombre, username, password_hash, rol) VALUES (?, ?, ?, 'cosesa_admin')",
-            (os.environ.get("ADMIN_NOMBRE", "Administrador"), admin_user, generate_password_hash(admin_pass)),
-        )
+        u = db.execute("SELECT * FROM usuarios WHERE username = ?", (admin_user,)).fetchone()
+        if u is None:
+            db.execute(
+                "INSERT INTO usuarios (nombre, username, password_hash, rol) VALUES (?, ?, ?, 'cosesa_admin')",
+                (os.environ.get("ADMIN_NOMBRE", "Administrador"), admin_user, generate_password_hash(admin_pass)),
+            )
+            print(f"[admin] Se creó el administrador '{admin_user}' desde las variables de entorno.", flush=True)
+        elif not check_password_hash(u["password_hash"], admin_pass) or u["rol"] != "cosesa_admin":
+            db.execute("UPDATE usuarios SET password_hash = ?, rol = 'cosesa_admin' WHERE id = ?",
+                       (generate_password_hash(admin_pass), u["id"]))
+            print(f"[admin] Se actualizó la contraseña de '{admin_user}' desde las variables de entorno.", flush=True)
         db.commit()
     except sqlite3.IntegrityError:
         pass
