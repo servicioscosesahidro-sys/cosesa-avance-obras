@@ -23,7 +23,7 @@ from db import get_db, init_db, DB_PATH
 from backup import restore_latest, backup_now, iniciar_backup_periodico
 from charts import gantt_svg, curve_svg, carga_diaria_planificada_svg, carga_diaria_real_svg
 from charts import _parse as _parse_fecha_grafico
-from charts import TURNOS_OBRA, norm_turnos, segmentos_turno, intervalos_pausas, horas_en_turno
+from charts import TURNOS_OBRA, norm_turnos, segmentos_turno, intervalos_pausas, horas_en_turno, horas_dia_noche
 from excel_io import generar_plantilla_cronograma, generar_plantilla_reales, leer_cronograma, leer_reales, norm_clave
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -173,7 +173,8 @@ def _horas_por_turno(ini, fin, demoras, turnos="ambos", pausas=None):
             pausas_int.append((pa, pb))
             res["pausa"] += horas_en_turno(pa, pb, turnos)
     if turnos != "ambos":
-        res["fuera"] = sum((f - i).total_seconds() for i, f, tu in segmentos_turno(ini, fin) if tu != turnos) / 3600
+        hd, hn = horas_dia_noche(ini, fin)
+        res["fuera"] = hn if turnos == "dia" else hd
     dem = []
     for d in demoras:
         di = _parse_dt(d["fecha_inicio"])
@@ -199,19 +200,11 @@ def _horas_por_turno(ini, fin, demoras, turnos="ambos", pausas=None):
     if cur < fin:
         trabajo.append((cur, fin))
     for a, b in trabajo:
-        t = a
-        while t < b:
-            cands = []
-            for h in (7, 19):
-                c = t.replace(hour=h, minute=0, second=0, microsecond=0)
-                if c <= t:
-                    c += timedelta(days=1)
-                cands.append(c)
-            fin_seg = min(min(cands), b)
-            turno = "dia" if 7 <= t.hour < 19 else "noche"
-            if turnos == "ambos" or turno == turnos:
-                res[turno] += (fin_seg - t).total_seconds() / 3600
-            t = fin_seg
+        hd, hn = horas_dia_noche(a, b)   # cuenta los días completos de una (rápido aunque el rango sea largo)
+        if turnos in ("ambos", "dia"):
+            res["dia"] += hd
+        if turnos in ("ambos", "noche"):
+            res["noche"] += hn
     return res
 
 

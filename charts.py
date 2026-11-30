@@ -10,8 +10,7 @@ _DT_FORMATS = ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d")
 _gantt_counter = itertools.count()
 
 
-def _parse(d):
-    """Devuelve un datetime (con hora si está disponible, si no a medianoche)."""
+def _parse_crudo(d):
     if not d:
         return None
     for fmt in _DT_FORMATS:
@@ -20,6 +19,40 @@ def _parse(d):
         except ValueError:
             continue
     return None
+
+
+# Fechas razonables para graficar: una fecha con el año mal tipeado (0026, 2062,
+# 20226…) estiraba el cronograma décadas o siglos y la página se colgaba.
+ANIOS_ATRAS, ANIOS_ADELANTE = 5, 2
+
+
+def fecha_razonable(dt):
+    if dt is None:
+        return False
+    hoy = datetime.now()
+    return hoy - timedelta(days=365 * ANIOS_ATRAS) <= dt <= hoy + timedelta(days=365 * ANIOS_ADELANTE)
+
+
+def _parse(d):
+    """Devuelve un datetime (con hora si está disponible, si no a medianoche).
+    Las fechas fuera de rango (año mal cargado) se ignoran."""
+    dt = _parse_crudo(d)
+    return dt if fecha_razonable(dt) else None
+
+
+def fechas_fuera_de_rango(items, claves=("fecha_inicio_plan", "fecha_fin_plan", "fecha_inicio", "fecha_fin")):
+    """[(nombre_tarea, fecha_texto)] de fechas cargadas con un año imposible."""
+    out = []
+    for it in items:
+        for k in claves:
+            try:
+                v = it[k]
+            except (KeyError, IndexError):
+                continue
+            dt = _parse_crudo(v)
+            if dt is not None and not fecha_razonable(dt):
+                out.append((it["nombre"], v))
+    return out
 
 
 from html import escape as _esc_html
@@ -63,6 +96,29 @@ def segmentos_turno(a, b):
     return out
 
 
+def horas_dia_noche(a, b):
+    """(horas de turno día, horas de turno noche) dentro de [a, b).
+    Los días completos se cuentan de una (12 hs día + 12 hs noche) y solo se
+    recorren los extremos, así un rango largo no traba el servidor."""
+    if not a or not b or b <= a:
+        return 0.0, 0.0
+    d0 = a.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    d1 = b.replace(hour=0, minute=0, second=0, microsecond=0)
+    if d1 <= d0:
+        tramos, completos = [(a, b)], 0
+    else:
+        tramos, completos = [(a, d0), (d1, b)], (d1 - d0).days
+    dia = noche = 12.0 * completos
+    for x0, x1 in tramos:
+        for i, f, tu in segmentos_turno(x0, x1):
+            h = (f - i).total_seconds() / 3600
+            if tu == "dia":
+                dia += h
+            else:
+                noche += h
+    return dia, noche
+
+
 def horas_en_turno(a, b, turnos):
     """Horas de [a, b) que caen dentro de los turnos en que trabaja la obra."""
     turnos = norm_turnos(turnos)
@@ -70,7 +126,8 @@ def horas_en_turno(a, b, turnos):
         return 0.0
     if turnos == "ambos":
         return (b - a).total_seconds() / 3600
-    return sum((f - i).total_seconds() for i, f, tu in segmentos_turno(a, b) if tu == turnos) / 3600
+    dia, noche = horas_dia_noche(a, b)
+    return dia if turnos == "dia" else noche
 
 
 def unir_intervalos(ints):
@@ -272,6 +329,9 @@ def gantt_svg(items_con_demoras, width=880, interactive=False, corte=None, turno
 
     def fuera_turno(a, b, y0, h):
         """Sombrea con rayado los tramos de [a, b) fuera del turno de la obra."""
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            return
         for fi, ff in tramos_fuera_turno(a, b, turnos):
             fx0, fx1 = x(fi), x(ff)
             if fx1 - fx0 > 0.2:
@@ -477,7 +537,13 @@ def gantt_svg(items_con_demoras, width=880, interactive=False, corte=None, turno
            'Pausa planificada (cambio de frente, etc.: no cuenta como trabajo ni como demora)</span>' if hay_pausas else '')
         + '</div>'
     )
-    toolbar = (
+    raras = fechas_fuera_de_rango(items)
+    aviso = (
+        '<div class="flash flash-error" style="margin-bottom:10px;">⚠ Hay fechas con el año mal cargado, que no se dibujan en el cronograma ni en las curvas. Corregilas en la tarea: '
+        + "; ".join(f"<b>{_esc_html(str(n))}</b> ({_esc_html(str(v)).replace('T', ' ')})" for n, v in raras[:10])
+        + ('…' if len(raras) > 10 else '') + '</div>'
+    ) if raras else ''
+    toolbar = aviso + (
         f'<div class="no-print" style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">'
         f'<span class="subtitle" style="margin:0;">Zoom del cronograma:</span>'
         f'<button type="button" class="btn btn-sm btn-outline" onclick="gnttZoom(\'{chart_id}\', -1)">−</button>'
