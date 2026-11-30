@@ -192,10 +192,17 @@ document.getElementById('form-nuevo-usuario-cliente')?.addEventListener('submit'
 });
 </script>
 
-<div class="card">
+<div class="card" id="copia-seguridad">
   <h2>Copia de seguridad</h2>
   {% if backup_configurado %}
-  <p class="subtitle">La app guarda una copia automática de la base de datos y las fotos cada 20 minutos en un repositorio privado aparte. También podés forzar una copia ahora mismo (por ejemplo, justo antes de pedir una actualización de la app).</p>
+  <p class="subtitle">La app guarda sola una copia de la base de datos unos segundos después de cada cambio, en un repositorio privado de GitHub aparte. Las fotos se suben una sola vez cada una. También podés forzar una copia ahora mismo.</p>
+  {% if backup_estado.en_curso %}
+  <p class="flash flash-success" style="margin:8px 0;">⏳ Hay un backup en curso. Recargá la página en un rato para ver el resultado.</p>
+  {% elif backup_estado.cuando %}
+  <p class="flash {{ 'flash-success' if backup_estado.ok else 'flash-error' }}" style="margin:8px 0;">Último backup ({{ backup_estado.cuando }}): {{ backup_estado.mensaje }}</p>
+  {% else %}
+  <p class="subtitle">Todavía no se hizo ningún backup desde el último reinicio del servidor.</p>
+  {% endif %}
   <form method="post" action="{{ url_for('backup_ahora_route') }}">
     <button class="btn btn-dark" type="submit">Hacer backup ahora</button>
   </form>

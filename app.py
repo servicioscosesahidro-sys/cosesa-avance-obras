@@ -20,7 +20,7 @@ from werkzeug.utils import secure_filename
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 from db import get_db, init_db, DB_PATH
-from backup import restore_latest, backup_now, iniciar_backup_periodico
+from backup import restore_latest, backup_now, iniciar_backup_periodico, backup_en_segundo_plano, estado_backup
 from charts import gantt_svg, curve_svg, carga_diaria_planificada_svg, carga_diaria_real_svg
 from charts import _parse as _parse_fecha_grafico
 from charts import TURNOS_OBRA, norm_turnos, segmentos_turno, intervalos_pausas, horas_en_turno, horas_dia_noche
@@ -1347,16 +1347,19 @@ def cosesa_usuarios():
     return render_template(
         "cosesa_usuarios.html", usuarios_cosesa=usuarios_cosesa,
         usuarios_cliente=usuarios_cliente, clientes=clientes, obras=obras,
-        backup_configurado=backup_configurado,
+        backup_configurado=backup_configurado, backup_estado=estado_backup(),
     )
 
 
 @app.route("/cosesa/backup-ahora", methods=["POST"])
 @admin_required
 def backup_ahora_route():
-    ok, mensaje = backup_now()
-    flash(mensaje, "success" if ok else "error")
-    return redirect(url_for("cosesa_usuarios"))
+    if backup_en_segundo_plano():
+        flash("Backup iniciado. Tarda unos segundos (la primera vez, unos minutos, porque sube las fotos). "
+              "Recargá esta página para ver el resultado abajo, en Copia de seguridad.", "success")
+    else:
+        flash("Ya hay un backup en curso. Recargá la página en un rato para ver el resultado.", "success")
+    return redirect(url_for("cosesa_usuarios") + "#copia-seguridad")
 
 
 @app.route("/cosesa/usuarios/<int:usuario_id>/editar", methods=["GET", "POST"])
