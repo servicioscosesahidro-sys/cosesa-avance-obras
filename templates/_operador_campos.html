@@ -28,7 +28,7 @@
     {% set modo = ('editar' if (claves_m|select('in', permisos)|list) else 'ver') if m.ver in permisos else 'no' %}
     <div class="perm-modulo" data-modulo="{{ m.id }}" style="border:1px solid var(--border, #e3e6ea);border-radius:10px;padding:10px 12px;margin-bottom:10px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-        <b>{{ m.nombre }}</b>
+        <b style="display:flex;align-items:center;gap:10px;"><span class="perm-icono"><svg viewBox="0 0 24 24" aria-hidden="true">{{ ICONOS_MODULOS.get(m.id, '')|safe }}</svg></span>{{ m.nombre }}</b>
         <div class="perm-modos" style="display:flex;gap:12px;flex-wrap:wrap;">
           <label class="check-inline"><input type="radio" name="mod_{{ m.id }}" value="no" {{ 'checked' if modo == 'no' else '' }} onchange="permModulo(this)"> Sin acceso</label>
           <label class="check-inline"><input type="radio" name="mod_{{ m.id }}" value="ver" {{ 'checked' if modo == 'ver' else '' }} onchange="permModulo(this)"> Solo ver</label>
@@ -52,6 +52,10 @@
     {% endfor %}
   </div>
 </div>
+<style>
+.perm-icono{width:34px;height:34px;border-radius:9px;background:var(--cosesa-navy-deep, #0f1f3a);color:var(--cosesa-gold, #d4a72c);display:inline-flex;align-items:center;justify-content:center;flex:none;}
+.perm-icono svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+</style>
 <script>
 function permModulo(radio) {
   const box = radio.closest('.perm-modulo');

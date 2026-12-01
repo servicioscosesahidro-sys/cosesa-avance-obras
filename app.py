@@ -886,8 +886,14 @@ def inject_permisos():
     return {
         "puede": puede, "PERMISOS": PERMISOS, "PERMISOS_DEFAULT": PERMISOS_DEFAULT,
         "MODULOS_PERMISOS": MODULOS_PERMISOS, "resumen_permisos": resumen_permisos,
+        "ICONOS_MODULOS": _iconos_modulos(),
         "PERMISOS_GRUPOS": _permisos_agrupados(), "rutas_bloqueadas": bloqueadas,
     }
+
+
+def _iconos_modulos():
+    import plataforma
+    return plataforma._I
 
 
 def resumen_permisos(user):
