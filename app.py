@@ -570,8 +570,14 @@ MODULOS_PERMISOS = [
     {"id": "preparacion", "nombre": "Preparación de obra", "ver": "ver_preparacion", "ver_def": True,
      "ver_label": "Ver la preparación de las obras (fases, checklist, recursos y equipos)",
      "grupos": [
-         ("Preparación", [
-             ("prep_editar", "Editar la preparación de cada obra: fases, checklist, responsable, recursos, equipos asignados y datos de la obra", True),
+         ("Tareas de la checklist", [
+             ("prep_tareas_estado", "Tildar las tareas: SI / NO / N/A (incluido «marcar todo»)", True),
+             ("prep_tareas_responsable", "Cambiar las personas asignadas a las tareas", True),
+             ("prep_tareas_agregar", "Agregar tareas", True),
+             ("prep_tareas_editar", "Editar tareas: nombre, observaciones y eliminarlas", True),
+         ]),
+         ("Obra y equipos", [
+             ("prep_editar", "Editar datos de la obra (nombre, cliente, fecha, responsable), personal y equipos asignados", True),
              ("prep_equipos", "Editar el catálogo de equipos (agregar, modificar, quitar)", True),
              ("prep_obras", "Sumar obras a preparación, crearlas desde acá y quitarlas", True),
              ("prep_ejecutar", "Pasar obras a ejecución y vincularlas con obras de Avance", False),
@@ -633,7 +639,8 @@ VER_DE_MODULO = {m["id"]: m["ver"] for m in MODULOS_PERMISOS}
 IMPLICITOS_DE_VER = {"ver_avance": {"reportes"}}
 # Formato viejo (antes del 01/12/2026) -> permisos nuevos
 _LEGADO = {
-    "preparacion": {"ver_preparacion", "prep_editar", "prep_equipos", "prep_obras"},
+    "preparacion": {"ver_preparacion", "prep_editar", "prep_equipos", "prep_obras", "prep_tareas_estado",
+                    "prep_tareas_responsable", "prep_tareas_agregar", "prep_tareas_editar"},
     "modulo_mantenimiento": {"ver_mantenimiento", "mant_ordenes", "mant_solicitudes", "mant_tareas_taller"},
     "modulo_mantenimiento_admin": {"ver_mantenimiento", "mant_ordenes", "mant_solicitudes", "mant_tareas_taller",
                                    "mant_anular", "mant_equipos", "mant_planes", "mant_horas", "mant_stock",
@@ -642,7 +649,9 @@ _LEGADO = {
     "modulo_compras_aprobar": {"ver_compras", "comp_aprobar"},
     "modulo_compras_admin": {"ver_compras", "comp_admin"},
 }
-_MARCA_V2 = "v2"
+_MARCA_V2 = "v2"   # formato del 01/12 a la mañana: "prep_editar" incluía las tareas de la checklist
+_MARCA_V3 = "v3"
+_TAREAS_PREP = {"prep_tareas_estado", "prep_tareas_responsable", "prep_tareas_agregar", "prep_tareas_editar"}
 
 # Qué permiso exige cada pantalla / acción (por nombre de función de Flask).
 ENDPOINT_PERMISO = {
@@ -685,7 +694,7 @@ ENDPOINT_PERMISO = {
     "checklist_item_html": "reportes", "checklist_item_pdf": "reportes",
     # Preparación de obra (preparacion.py)
     "preparacion_panel": "ver_preparacion", "preparacion_api_estado": "ver_preparacion",
-    "preparacion_guardar_obra": "prep_editar", "preparacion_crear_obra": "prep_obras",
+    "preparacion_guardar_obra": "ver_preparacion", "preparacion_crear_obra": "prep_obras",
     "preparacion_quitar_obra": "prep_obras", "preparacion_guardar_equipos": "prep_equipos",
     "preparacion_pasar_a_ejecucion": "prep_ejecutar", "preparacion_vincular_obra": "prep_ejecutar",
     # Módulo Mantenimiento (mantenimiento_app.py)
@@ -733,8 +742,12 @@ def parse_permisos(valor):
         res = set(PERMISOS_DEFAULT)
     else:
         partes = {x for x in valor.split(",") if x}
-        if _MARCA_V2 in partes:
+        if _MARCA_V3 in partes:
             res = {x for x in partes if x in PERMISOS_KEYS}
+        elif _MARCA_V2 in partes:
+            res = {x for x in partes if x in PERMISOS_KEYS}
+            if "prep_editar" in res:
+                res |= _TAREAS_PREP
         else:
             res = {"ver_avance"} | {x for x in partes if x in PERMISOS_KEYS}
             if "editar_obra" in partes and "preparacion" in partes:
@@ -748,7 +761,7 @@ def parse_permisos(valor):
 
 def permisos_a_texto(claves):
     claves = set(claves)
-    return ",".join([_MARCA_V2] + [k for k in PERMISOS_KEYS if k in claves])
+    return ",".join([_MARCA_V3] + [k for k in PERMISOS_KEYS if k in claves])
 
 
 def permisos_usuario(user):

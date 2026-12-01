@@ -591,7 +591,18 @@
   body.readonly-mode #view-detail [contenteditable]{pointer-events:none;}
   body.readonly-mode #view-detail .btn-ejecutar:not(.ver),body.readonly-mode #vincularBtn{display:none;}
   body.sin-catalogo .eq-manage-btn{display:none;}
-  body.sin-obras .icon-btn.delete-obra{display:none;}
+  /* Permisos sobre las tareas de la checklist */
+  body.sin-tareas-estado .estado-seg button, body.sin-tareas-estado .btn-bulk{pointer-events:none;}
+  body.sin-tareas-estado .bulk-actions{display:none;}
+  body.sin-tareas-responsable .resp-input, body.sin-tareas-editar .obs-input, body.sin-tareas-editar .tarea-input{pointer-events:none;}
+  body.sin-tareas-agregar .add-item-row{display:none;}
+  body.sin-tareas-editar .del-item{display:none;}
+  body.sin-datos-obra #editObraDetailBtn, body.sin-datos-obra .resource-add-btn, body.sin-datos-obra .ri-del,
+  body.sin-datos-obra .eq-card-edit{display:none;}
+  body.sin-datos-obra button.eq-pill{pointer-events:none;}
+  .tarea-input{width:100%;border:1px solid transparent;background:transparent;font:inherit;color:inherit;padding:2px 4px;border-radius:6px;}
+  .tarea-input:hover,.tarea-input:focus{border-color:var(--border);background:var(--paper);}
+  body.sin-obras .icon-btn.delete-obra, body.sin-obras #deleteObraDetailBtn{display:none;}
 
   /* ---------- Recursos ---------- */
   .resources-card{
@@ -884,7 +895,12 @@ async function initPersistence(){
   // Permisos del usuario: qué puede editar en Preparación
   if(!currentUser.puede_equipos) document.body.classList.add("sin-catalogo");
   if(!currentUser.puede_obras){ document.body.classList.add("sin-obras"); document.getElementById("newObraBtn").style.display = "none"; }
-  if(!currentUser.puede_editar) modoLectura();
+  const clases = {"sin-datos-obra": !currentUser.puede_editar, "sin-tareas-estado": !currentUser.puede_tareas_estado,
+    "sin-tareas-responsable": !currentUser.puede_tareas_responsable, "sin-tareas-agregar": !currentUser.puede_tareas_agregar,
+    "sin-tareas-editar": !currentUser.puede_tareas_editar};
+  Object.entries(clases).forEach(([c, on]) => document.body.classList.toggle(c, on));
+  if(!(currentUser.puede_editar || currentUser.puede_tareas_estado || currentUser.puede_tareas_responsable ||
+       currentUser.puede_tareas_agregar || currentUser.puede_tareas_editar)) modoLectura();
   if(SERVER.urls.avance) document.getElementById("navAvance").href = SERVER.urls.avance;
   if(SERVER.urls.importar){
     const a = document.getElementById("navImport");
@@ -1513,6 +1529,7 @@ function updateObra(obraUid, {nombre, cliente, id, fecha, responsable}){
 }
 
 function setEstado(obraUid, faseId, itemIdx, estado){
+  if(!(currentUser && currentUser.puede_tareas_estado)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   fase.items[itemIdx].estado = estado;
@@ -1520,6 +1537,7 @@ function setEstado(obraUid, faseId, itemIdx, estado){
 }
 
 function setEstadoAll(obraUid, faseId, estado){
+  if(!(currentUser && currentUser.puede_tareas_estado)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   fase.items.forEach(it=>{ it.estado = estado; });
@@ -1527,6 +1545,7 @@ function setEstadoAll(obraUid, faseId, estado){
 }
 
 function setObs(obraUid, faseId, itemIdx, text){
+  if(!(currentUser && currentUser.puede_tareas_editar)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   fase.items[itemIdx].observaciones = text;
@@ -1534,6 +1553,7 @@ function setObs(obraUid, faseId, itemIdx, text){
 }
 
 function setResponsable(obraUid, faseId, itemIdx, text){
+  if(!(currentUser && currentUser.puede_tareas_responsable)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   fase.items[itemIdx].responsable = text;
@@ -1541,6 +1561,7 @@ function setResponsable(obraUid, faseId, itemIdx, text){
 }
 
 function addItem(obraUid, faseId, tarea, responsable){
+  if(!(currentUser && currentUser.puede_tareas_agregar)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   const codigo = `${fase.num}.${fase.items.length+1}`;
@@ -1549,6 +1570,7 @@ function addItem(obraUid, faseId, tarea, responsable){
 }
 
 function deleteItem(obraUid, faseId, itemIdx){
+  if(!(currentUser && currentUser.puede_tareas_editar)){ toast("No tenés permiso para este cambio."); renderDetail(obraUid); return; }
   const obra = findObra(obraUid);
   const fase = obra.fases.find(f=>f.id===faseId);
   fase.items.splice(itemIdx,1);
@@ -2083,7 +2105,7 @@ function renderDetail(obraUid, opts){
     const rows = visiblePairs.map(({it,idx})=>{
       return `<tr>
         <td class="item-code">${escapeHtml(it.codigo)}</td>
-        <td><div class="item-tarea">${escapeHtml(it.tarea)}${it.custom? '<span class="custom-tag">Agregada</span>':''}</div></td>
+        <td><div class="item-tarea">${currentUser && currentUser.puede_tareas_editar ? `<input type="text" class="tarea-input" value="${escapeHtml(it.tarea)}" data-fase="${fase.id}" data-idx="${idx}">` : escapeHtml(it.tarea)}${it.custom? '<span class="custom-tag">Agregada</span>':''}</div></td>
         <td class="item-resp"><input type="text" value="${escapeHtml(it.responsable)}" placeholder="Sin asignar" data-fase="${fase.id}" data-idx="${idx}" class="resp-input"></td>
         <td>
           <div class="estado-seg" role="group" aria-label="Estado de la tarea" data-fase="${fase.id}" data-idx="${idx}">
@@ -2146,6 +2168,15 @@ function renderDetail(obraUid, opts){
       inp.addEventListener("click", e=>e.stopPropagation());
       inp.addEventListener("change", e=>{
         setObs(obra.uid, inp.dataset.fase, Number(inp.dataset.idx), inp.value.trim());
+      });
+    });
+    card.querySelectorAll(".tarea-input").forEach(inp=>{
+      inp.addEventListener("click", e=>e.stopPropagation());
+      inp.addEventListener("change", e=>{
+        const v = inp.value.trim();
+        if(!v){ inp.value = fase.items[Number(inp.dataset.idx)].tarea; return; }
+        const ob = findObra(obra.uid), fa = ob.fases.find(f=>f.id===inp.dataset.fase);
+        fa.items[Number(inp.dataset.idx)].tarea = v; scheduleSave();
       });
     });
     card.querySelectorAll(".resp-input").forEach(inp=>{

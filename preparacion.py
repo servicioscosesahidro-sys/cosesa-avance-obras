@@ -130,6 +130,73 @@ def init_app(app, h):
         return _obra_json(db, row, prep)
 
     # ------------------------------------------------------------------ página
+    _ETIQUETAS = {"prep_editar": "datos de la obra, personal y equipos", "prep_tareas_estado": "tildar tareas",
+                  "prep_tareas_responsable": "personas asignadas", "prep_tareas_agregar": "agregar tareas",
+                  "prep_tareas_editar": "editar tareas"}
+
+    def _permisos_necesarios(db, obra, prep, body):
+        """Permisos que hacen falta para guardar 'body' sobre lo que hay guardado."""
+        necesita = set()
+        viejo_fases, viejo_rec = [], {}
+        if prep:
+            try:
+                viejo_fases = json.loads(prep["fases"] or "[]")
+            except ValueError:
+                viejo_fases = []
+            try:
+                viejo_rec = json.loads(prep["recursos"] or "{}")
+            except ValueError:
+                viejo_rec = {}
+            if (body.get("responsable") or "").strip() != (prep["responsable"] or ""):
+                necesita.add("prep_editar")
+            if json.dumps(body.get("recursos") or {}, sort_keys=True) != json.dumps(viejo_rec, sort_keys=True):
+                necesita.add("prep_editar")
+        if ((body.get("nombre") or "").strip() or obra["nombre"]) != obra["nombre"] \
+                or ((body.get("id") or "").strip() or None) != obra["codigo"] \
+                or (body.get("fecha") or "")[:10] != (obra["fecha_inicio"] or "")[:10]:
+            necesita.add("prep_editar")
+        cli = (body.get("cliente") or "").strip()
+        if cli:
+            actual_cli = db.execute("SELECT nombre FROM clientes WHERE id = ?", (obra["cliente_id"],)).fetchone()
+            if actual_cli is None or _norm(actual_cli["nombre"]) != _norm(cli):
+                necesita.add("prep_editar")
+        if "equipos" in body:
+            validos = {r["id"] for r in db.execute("SELECT id FROM catalogo_equipos").fetchall()}
+            actuales = {r["equipo_id"] for r in db.execute("SELECT equipo_id FROM obra_equipos WHERE obra_id = ?", (obra["id"],))}
+            if {e for e in (body.get("equipos") or []) if e in validos} != actuales:
+                necesita.add("prep_editar")
+        if not prep:
+            return necesita
+        # Checklist: se compara etapa por etapa
+        viejas = {f.get("id"): f for f in viejo_fases if isinstance(f, dict)}
+        for f in body.get("fases") or []:
+            if not isinstance(f, dict):
+                continue
+            vi = list((viejas.get(f.get("id")) or {}).get("items") or [])
+            nu = list(f.get("items") or [])
+            if len(nu) > len(vi):
+                necesita.add("prep_tareas_agregar")
+                pares = list(zip(vi, nu[:len(vi)]))
+            elif len(nu) < len(vi):
+                necesita.add("prep_tareas_editar")
+                libres = list(vi)
+                pares = []
+                for it in nu:
+                    m = next((x for x in libres if x.get("codigo") == it.get("codigo") and x.get("tarea") == it.get("tarea")), None)
+                    if m is not None:
+                        libres.remove(m)
+                        pares.append((m, it))
+            else:
+                pares = list(zip(vi, nu))
+            for a, b in pares:
+                if (a.get("estado") or "") != (b.get("estado") or ""):
+                    necesita.add("prep_tareas_estado")
+                if (a.get("responsable") or "") != (b.get("responsable") or ""):
+                    necesita.add("prep_tareas_responsable")
+                if (a.get("tarea") or "") != (b.get("tarea") or "") or (a.get("observaciones") or "") != (b.get("observaciones") or ""):
+                    necesita.add("prep_tareas_editar")
+        return necesita
+
     @app.route("/cosesa/preparacion")
     @h.cosesa_required
     def preparacion_panel():
@@ -172,6 +239,10 @@ def init_app(app, h):
                 "nombre": _usuario_txt(user),
                 "admin": h.is_admin(user),
                 "puede_editar": _p("prep_editar", user),
+                "puede_tareas_estado": _p("prep_tareas_estado", user),
+                "puede_tareas_responsable": _p("prep_tareas_responsable", user),
+                "puede_tareas_agregar": _p("prep_tareas_agregar", user),
+                "puede_tareas_editar": _p("prep_tareas_editar", user),
                 "puede_equipos": _p("prep_equipos", user),
                 "puede_obras": _p("prep_obras", user),
                 "puede_crear_obras": _p("prep_obras", user) and h.puede("crear_obras", user),
@@ -192,7 +263,8 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_guardar_obra(obra_id):
         user = h.get_current_user()
-        if not _p("prep_editar", user):
+        if not any(_p(k, user) for k in ("prep_editar", "prep_tareas_estado", "prep_tareas_responsable",
+                                         "prep_tareas_agregar", "prep_tareas_editar")):
             return _err("No tenés permiso para editar la preparación de obra.", 403)
         body = request.get_json(silent=True) or {}
         db = get_db()
@@ -206,6 +278,12 @@ def init_app(app, h):
             actual = _obra_completa(db, obra_id)
             db.close()
             return _err("Otro usuario modificó esta obra mientras la editabas.", 409, obra=actual)
+
+        # Qué cambió y si el usuario puede cambiarlo
+        faltan = [k for k in _permisos_necesarios(db, obra, prep, body) if not _p(k, user)]
+        if faltan:
+            db.close()
+            return _err("No tenés permiso para ese cambio en la preparación (" + ", ".join(_ETIQUETAS[k] for k in faltan) + ").", 403)
 
         # Datos generales de la obra (son los mismos que ve Avance de obras)
         nombre = (body.get("nombre") or "").strip() or obra["nombre"]
