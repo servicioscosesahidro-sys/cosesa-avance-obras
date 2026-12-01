@@ -64,10 +64,17 @@ def init_app(app, h):
         return user["nombre"] or user["username"]
 
     def _puede_usar(user):
-        return h.puede("modulo_mantenimiento", user)
+        return h.puede("ver_mantenimiento", user)
+
+    CLAVES_EDICION = ("mant_ordenes", "mant_solicitudes", "mant_tareas_taller", "mant_anular", "mant_equipos",
+                      "mant_planes", "mant_horas", "mant_stock", "mant_repuestos", "mant_alertas")
+
+    def _permisos(user):
+        return [k for k in CLAVES_EDICION if h.puede(k, user)]
 
     def _puede_admin(user):
-        return h.is_admin(user) or h.puede("modulo_mantenimiento_admin", user)
+        # "admin" de la pantalla vieja = puede tocar equipos, planes y repuestos
+        return h.is_admin(user)
 
     def _solicitud_json(r, fotos):
         return {
@@ -123,7 +130,8 @@ def init_app(app, h):
             "doc": doc,
             "version": row["version"] if row else 0,
             "actualizado_por": row["actualizado_por"] if row else None,
-            "usuario": {"nombre": _usuario_txt(user), "username": user["username"], "admin": _puede_admin(user)},
+            "usuario": {"nombre": _usuario_txt(user), "username": user["username"], "admin": _puede_admin(user),
+                        "permisos": _permisos(user)},
             "urls": {"inicio": url_for("plataforma_inicio"), "logout": url_for("logout")},
         })
 
@@ -141,9 +149,19 @@ def init_app(app, h):
             version = int(body.get("version"))
         except (TypeError, ValueError):
             return _err("Falta la versión.")
+        if not _permisos(user):
+            return _err("Tenés acceso de solo lectura a Mantenimiento: no se guardó ningún cambio.", 403)
         db = get_db()
         row = db.execute("SELECT version, actualizado_por FROM mantenimiento_app_estado WHERE id = 1").fetchone()
         actual = row["version"] if row else 0
+        if row and not h.puede("mant_alertas", user):
+            try:
+                viejo = json.loads(db.execute("SELECT doc FROM mantenimiento_app_estado WHERE id = 1").fetchone()["doc"])
+            except (ValueError, TypeError):
+                viejo = {}
+            if json.dumps(viejo.get("alertSettings"), sort_keys=True) != json.dumps(doc.get("alertSettings"), sort_keys=True):
+                db.close()
+                return _err("No tenés permiso para configurar las alertas.", 403)
         if version != actual:
             cur = db.execute("SELECT doc FROM mantenimiento_app_estado WHERE id = 1").fetchone()
             db.close()
@@ -196,8 +214,8 @@ def init_app(app, h):
         """Marca el registro de la obra como realizado o pendiente (lo usa la
         orden de mantenimiento al cerrarse o al anularse)."""
         user = h.get_current_user()
-        if not _puede_usar(user):
-            return _err("Sin acceso al módulo Mantenimiento.", 403)
+        if not (h.puede("mant_ordenes", user) or h.puede("mant_solicitudes", user) or h.puede("mant_anular", user)):
+            return _err("No tenés permiso para cambiar el estado de las solicitudes.", 403)
         body = request.get_json(silent=True) or {}
         estado = body.get("estado")
         if estado not in ("realizado", "pendiente"):
@@ -222,14 +240,14 @@ def init_easytrack(app, h):
     import easytrack_sync
 
     def _admin(user):
-        return h.is_admin(user) or h.puede("modulo_mantenimiento_admin", user)
+        return h.puede("mant_horas", user)
 
     @app.route("/mantenimiento/api/easytrack/leer", methods=["POST"])
     @h.cosesa_required
     def mantenimiento_easytrack_leer():
         user = h.get_current_user()
         if not _admin(user):
-            return jsonify({"ok": False, "error": "Solo quien administra Mantenimiento puede importar."}), 403
+            return jsonify({"ok": False, "error": "No tenés permiso para importar horas."}), 403
         f = request.files.get("archivo")
         if not f:
             return jsonify({"ok": False, "error": "Elegí el archivo exportado de Easytrack."}), 400
@@ -245,7 +263,7 @@ def init_easytrack(app, h):
     @app.route("/mantenimiento/api/easytrack/estado")
     @h.cosesa_required
     def mantenimiento_easytrack_estado():
-        if not h.puede("modulo_mantenimiento", h.get_current_user()):
+        if not h.puede("ver_mantenimiento", h.get_current_user()):
             return jsonify({"ok": False}), 403
         return jsonify({"ok": True, **easytrack_sync.estado()})
 
@@ -254,6 +272,6 @@ def init_easytrack(app, h):
     def mantenimiento_easytrack_sincronizar():
         user = h.get_current_user()
         if not _admin(user):
-            return jsonify({"ok": False, "error": "Solo quien administra Mantenimiento puede sincronizar."}), 403
+            return jsonify({"ok": False, "error": "No tenés permiso para sincronizar Easytrack."}), 403
         ok, msg, _res = easytrack_sync.sincronizar(origen=user["nombre"] or user["username"])
         return jsonify({"ok": ok, "mensaje": msg}), (200 if ok else 400)

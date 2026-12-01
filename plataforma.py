@@ -29,13 +29,13 @@ MODULOS = [
      "estado": "proximamente", "permiso": None},
     {"clave": "preparacion", "nombre": "Preparación de obras",
      "descripcion": "Checklist de las 12 etapas, equipos y personal antes de empezar la obra.",
-     "estado": "activo", "endpoint": "preparacion_panel", "permiso": "preparacion"},
+     "estado": "activo", "endpoint": "preparacion_panel", "permiso": "ver_preparacion"},
     {"clave": "avance", "nombre": "Avance de obras",
      "descripcion": "Cronograma, avance diario, bitácora, reportes y certificados.",
-     "estado": "activo", "endpoint": "cosesa_dashboard", "permiso": None},
+     "estado": "activo", "endpoint": "cosesa_dashboard", "permiso": "ver_avance"},
     {"clave": "mantenimiento", "nombre": "Mantenimiento",
      "descripcion": "Flota, planes por horas/km, órdenes, solicitudes de las obras y stock de repuestos.",
-     "estado": "activo", "endpoint": "mantenimiento_app", "permiso": "modulo_mantenimiento"},
+     "estado": "activo", "endpoint": "mantenimiento_app", "permiso": "ver_mantenimiento"},
     {"clave": "taller", "nombre": "Tareas de taller",
      "descripcion": "Tareas del taller por equipo, responsable y prioridad.",
      "estado": "externo", "url": "https://tareastaller.netlify.app/", "permiso": None},
@@ -44,7 +44,7 @@ MODULOS = [
      "estado": "proximamente", "permiso": None},
     {"clave": "compras", "nombre": "Compras",
      "descripcion": "Solicitudes y órdenes de compra, recepción en depósito y gastos por centro de costos.",
-     "estado": "activo", "endpoint": "compras_app", "permiso": "modulo_compras"},
+     "estado": "activo", "endpoint": "compras_app", "permiso": "ver_compras"},
 ]
 
 

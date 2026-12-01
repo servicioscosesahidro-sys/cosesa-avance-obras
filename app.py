@@ -535,40 +535,114 @@ def inject_is_admin():
 # que equivale a lo que podía hacer un operador antes de este cambio).
 
 # (clave, etiqueta, grupo, activo por defecto para un operador)
-PERMISOS = [
-    ("crear_obras", "Crear obras nuevas", "Obras", False),
-    ("editar_obra", "Editar datos de la obra y finalizarla", "Obras", False),
-    ("eliminar_obra", "Eliminar obras", "Obras", False),
-    ("certificados", "Subir certificados de obra", "Obras", True),
-    ("eliminar_certificados", "Eliminar certificados de obra", "Obras", False),
-    ("crear_tareas", "Crear tareas e importar cronograma (Excel)", "Tareas", False),
-    ("eliminar_tareas", "Eliminar tareas", "Tareas", False),
-    ("editar_tareas", "Editar tareas, cronograma planificado, fechas reales y orden", "Tareas", True),
-    ("avance", "Registrar avance, pausar, reanudar y finalizar tareas", "Tareas", True),
-    ("cancelar_tareas", "Cancelar y reabrir tareas", "Tareas", True),
-    ("demoras", "Cargar, editar y eliminar demoras", "Tareas", True),
-    ("personal", "Personal asignado y observaciones de la tarea", "Tareas", True),
-    ("importar_reales", "Importar tiempos reales y demoras (Excel)", "Tareas", True),
-    ("fotos", "Subir y eliminar fotos", "Tareas", True),
-    ("checklist", "Checklist, piezas, subtareas y documentos firmados", "Tareas", True),
-    ("bitacora", "Cargar, editar y eliminar entradas de bitácora", "Registros de obra", True),
-    ("aprendizajes", "Cargar, editar y eliminar aprendizajes", "Registros de obra", True),
-    ("mantenimiento", "Cargar, editar y eliminar mantenimientos", "Registros de obra", True),
-    ("reportes", "Generar reportes y PDF (cliente, obra, demoras, informe interno, mantenimiento, checklist)", "Reportes", True),
-    ("preparacion", "Ver y editar la preparación de obra (checklist, equipos y personal)", "Preparación de obra", True),
-    ("modulo_mantenimiento", "Usar el módulo Mantenimiento: ver solicitudes, generar órdenes y mover stock de repuestos",
-     "Módulo Mantenimiento", True),
-    ("modulo_mantenimiento_admin", "Administrar el módulo Mantenimiento: equipos, planes, repuestos, importar horas, anular órdenes",
-     "Módulo Mantenimiento", False),
-    ("modulo_compras", "Usar el módulo Compras: solicitudes, órdenes de compra, recepción en depósito y gastos",
-     "Módulo Compras", False),
-    ("modulo_compras_aprobar", "Aprobar o rechazar solicitudes de compra y aprobar (firmar) órdenes de compra",
-     "Módulo Compras", False),
-    ("modulo_compras_admin", "Administrar Compras: centros de costos, depósitos, compradores, formas de pago y numeración de OC",
-     "Módulo Compras", False),
+# Permisos de los operadores COSESA, por módulo. En cada módulo el usuario puede
+# no tener acceso, solo ver, o editar; si edita, se tilda qué puede editar.
+# (clave, etiqueta, por defecto para un operador nuevo)
+MODULOS_PERMISOS = [
+    {"id": "avance", "nombre": "Avance de obras", "ver": "ver_avance", "ver_def": True,
+     "ver_label": "Ver obras, tareas, cronogramas, fotos y registros, y generar reportes y PDF",
+     "grupos": [
+         ("Obras", [
+             ("crear_obras", "Crear obras nuevas", False),
+             ("editar_obra", "Editar datos de la obra (turnos, fechas, datos generales) y finalizarla", False),
+             ("eliminar_obra", "Eliminar obras", False),
+             ("certificados", "Subir certificados de obra", True),
+             ("eliminar_certificados", "Eliminar certificados de obra", False),
+         ]),
+         ("Tareas", [
+             ("crear_tareas", "Crear tareas e importar cronograma (Excel)", False),
+             ("editar_tareas", "Editar tareas, cronograma planificado, pausas planificadas, fechas reales y orden", True),
+             ("eliminar_tareas", "Eliminar tareas", False),
+             ("avance", "Registrar avance, pausar, reanudar y finalizar tareas", True),
+             ("cancelar_tareas", "Cancelar y reabrir tareas", True),
+             ("demoras", "Cargar, editar y eliminar demoras", True),
+             ("personal", "Personal asignado y observaciones de la tarea", True),
+             ("importar_reales", "Importar tiempos reales y demoras (Excel)", True),
+             ("fotos", "Subir y eliminar fotos", True),
+             ("checklist", "Checklist, piezas, subtareas y documentos firmados", True),
+         ]),
+         ("Registros de obra", [
+             ("bitacora", "Cargar, editar y eliminar entradas de bitácora", True),
+             ("aprendizajes", "Cargar, editar y eliminar aprendizajes", True),
+             ("mantenimiento", "Cargar, editar y eliminar mantenimientos de la obra", True),
+         ]),
+     ]},
+    {"id": "preparacion", "nombre": "Preparación de obra", "ver": "ver_preparacion", "ver_def": True,
+     "ver_label": "Ver la preparación de las obras (fases, checklist, recursos y equipos)",
+     "grupos": [
+         ("Preparación", [
+             ("prep_editar", "Editar la preparación de cada obra: fases, checklist, responsable, recursos, equipos asignados y datos de la obra", True),
+             ("prep_equipos", "Editar el catálogo de equipos (agregar, modificar, quitar)", True),
+             ("prep_obras", "Sumar obras a preparación, crearlas desde acá y quitarlas", True),
+             ("prep_ejecutar", "Pasar obras a ejecución y vincularlas con obras de Avance", False),
+         ]),
+     ]},
+    {"id": "mantenimiento", "nombre": "Mantenimiento", "ver": "ver_mantenimiento", "ver_def": True,
+     "ver_label": "Ver equipos, planes, órdenes, solicitudes, stock e indicadores",
+     "grupos": [
+         ("Órdenes y solicitudes", [
+             ("mant_ordenes", "Generar y editar órdenes de mantenimiento (estados, horarios, repuestos usados, copiar)", True),
+             ("mant_solicitudes", "Atender solicitudes (marcar resuelta / no requiere orden)", True),
+             ("mant_tareas_taller", "Crear tareas en Tareas de taller desde una orden", True),
+             ("mant_anular", "Anular órdenes de mantenimiento", False),
+         ]),
+         ("Equipos y planes", [
+             ("mant_equipos", "Agregar y editar equipos / vehículos (y vincularlos con Tareas de taller)", False),
+             ("mant_planes", "Crear y editar planes de mantenimiento y planes predeterminados", False),
+             ("mant_horas", "Cargar e importar horas / km (Easytrack, lecturas de medidor)", False),
+         ]),
+         ("Repuestos", [
+             ("mant_stock", "Mover stock de repuestos (ingresos por remito y ajustes)", False),
+             ("mant_repuestos", "Editar el catálogo de repuestos y consumibles", False),
+         ]),
+         ("Configuración", [
+             ("mant_alertas", "Configurar alertas por mail", False),
+         ]),
+     ]},
+    {"id": "compras", "nombre": "Compras", "ver": "ver_compras", "ver_def": False,
+     "ver_label": "Ver solicitudes, órdenes de compra, recepciones y gastos por centro de costos, y descargar PDF",
+     "grupos": [
+         ("Solicitudes y órdenes de compra", [
+             ("comp_solicitudes", "Crear y editar solicitudes de compra", False),
+             ("comp_aprobar", "Aprobar o rechazar solicitudes y aprobar (firmar) órdenes de compra", False),
+             ("comp_oc", "Crear, editar y emitir órdenes de compra", False),
+             ("comp_anular", "Anular y reabrir órdenes de compra", False),
+         ]),
+         ("Depósito", [
+             ("comp_recepcion", "Cargar remitos y facturas y cerrar órdenes de compra", False),
+         ]),
+         ("Datos", [
+             ("comp_maestros", "Agregar, editar e importar proveedores y artículos", False),
+             ("comp_admin", "Centros de costos, depósitos, compradores, formas de pago y numeración de OC", False),
+         ]),
+     ]},
 ]
+MODULO_DE_PERMISO = {}
+PERMISOS = []
+for _m in MODULOS_PERMISOS:
+    PERMISOS.append((_m["ver"], _m["ver_label"], _m["nombre"], _m["ver_def"]))
+    MODULO_DE_PERMISO[_m["ver"]] = _m["id"]
+    for _g, _lista in _m["grupos"]:
+        for _k, _l, _d in _lista:
+            PERMISOS.append((_k, _l, _m["nombre"], _d))
+            MODULO_DE_PERMISO[_k] = _m["id"]
 PERMISOS_KEYS = [k for k, _l, _g, _d in PERMISOS]
 PERMISOS_DEFAULT = {k for k, _l, _g, d in PERMISOS if d}
+VER_DE_MODULO = {m["id"]: m["ver"] for m in MODULOS_PERMISOS}
+# Permisos que vienen solos con "ver" (no se tildan aparte)
+IMPLICITOS_DE_VER = {"ver_avance": {"reportes"}}
+# Formato viejo (antes del 01/12/2026) -> permisos nuevos
+_LEGADO = {
+    "preparacion": {"ver_preparacion", "prep_editar", "prep_equipos", "prep_obras"},
+    "modulo_mantenimiento": {"ver_mantenimiento", "mant_ordenes", "mant_solicitudes", "mant_tareas_taller"},
+    "modulo_mantenimiento_admin": {"ver_mantenimiento", "mant_ordenes", "mant_solicitudes", "mant_tareas_taller",
+                                   "mant_anular", "mant_equipos", "mant_planes", "mant_horas", "mant_stock",
+                                   "mant_repuestos", "mant_alertas"},
+    "modulo_compras": {"ver_compras", "comp_solicitudes", "comp_oc", "comp_anular", "comp_recepcion", "comp_maestros"},
+    "modulo_compras_aprobar": {"ver_compras", "comp_aprobar"},
+    "modulo_compras_admin": {"ver_compras", "comp_admin"},
+}
+_MARCA_V2 = "v2"
 
 # Qué permiso exige cada pantalla / acción (por nombre de función de Flask).
 ENDPOINT_PERMISO = {
@@ -610,20 +684,20 @@ ENDPOINT_PERMISO = {
     "reporte_aprendizajes": "reportes", "reporte_aprendizajes_pdf": "reportes",
     "checklist_item_html": "reportes", "checklist_item_pdf": "reportes",
     # Preparación de obra (preparacion.py)
-    "preparacion_panel": "preparacion", "preparacion_api_estado": "preparacion",
-    "preparacion_guardar_obra": "preparacion", "preparacion_crear_obra": "preparacion",
-    "preparacion_quitar_obra": "preparacion", "preparacion_guardar_equipos": "preparacion",
-    "preparacion_pasar_a_ejecucion": "editar_obra", "preparacion_vincular_obra": "editar_obra",
+    "preparacion_panel": "ver_preparacion", "preparacion_api_estado": "ver_preparacion",
+    "preparacion_guardar_obra": "prep_editar", "preparacion_crear_obra": "prep_obras",
+    "preparacion_quitar_obra": "prep_obras", "preparacion_guardar_equipos": "prep_equipos",
+    "preparacion_pasar_a_ejecucion": "prep_ejecutar", "preparacion_vincular_obra": "prep_ejecutar",
     # Módulo Mantenimiento (mantenimiento_app.py)
-    "mantenimiento_app": "modulo_mantenimiento", "mantenimiento_api_estado": "modulo_mantenimiento",
-    "mantenimiento_api_guardar": "modulo_mantenimiento", "mantenimiento_api_solicitudes": "modulo_mantenimiento",
-    "mantenimiento_api_solicitud_estado": "modulo_mantenimiento",
-    "mantenimiento_easytrack_leer": "modulo_mantenimiento", "mantenimiento_easytrack_estado": "modulo_mantenimiento",
-    "mantenimiento_easytrack_sincronizar": "modulo_mantenimiento",
+    "mantenimiento_app": "ver_mantenimiento", "mantenimiento_api_estado": "ver_mantenimiento",
+    "mantenimiento_api_guardar": "ver_mantenimiento", "mantenimiento_api_solicitudes": "ver_mantenimiento",
+    "mantenimiento_api_solicitud_estado": "ver_mantenimiento",
+    "mantenimiento_easytrack_leer": "mant_horas", "mantenimiento_easytrack_estado": "ver_mantenimiento",
+    "mantenimiento_easytrack_sincronizar": "mant_horas",
     # Módulo Compras (compras_app.py)
-    "compras_app": "modulo_compras", "compras_api_datos": "modulo_compras", "compras_api_guardar": "modulo_compras",
-    "compras_api_borrar": "modulo_compras", "compras_api_numero": "modulo_compras",
-    "compras_api_numero_proximo": "modulo_compras",
+    "compras_app": "ver_compras", "compras_api_datos": "ver_compras", "compras_api_guardar": "ver_compras",
+    "compras_api_borrar": "ver_compras", "compras_api_numero": "comp_oc",
+    "compras_api_numero_proximo": "comp_admin",
 }
 
 # Cómo encontrar la obra a partir del parámetro de la URL.
@@ -653,21 +727,41 @@ def _col(user, nombre):
 
 
 def parse_permisos(valor):
+    """Conjunto de permisos guardados de un operador. Entiende el formato viejo
+    (sin módulos): lo que tenía antes lo sigue teniendo."""
     if valor is None:
-        return set(PERMISOS_DEFAULT)
-    return {x for x in valor.split(",") if x in PERMISOS_KEYS}
+        res = set(PERMISOS_DEFAULT)
+    else:
+        partes = {x for x in valor.split(",") if x}
+        if _MARCA_V2 in partes:
+            res = {x for x in partes if x in PERMISOS_KEYS}
+        else:
+            res = {"ver_avance"} | {x for x in partes if x in PERMISOS_KEYS}
+            if "editar_obra" in partes and "preparacion" in partes:
+                res.add("prep_ejecutar")
+            for viejo, nuevos in _LEGADO.items():
+                if viejo in partes:
+                    res |= nuevos
+    # Sin acceso al módulo no hay permisos de edición de ese módulo
+    return {k for k in res if k in VER_DE_MODULO.values() or VER_DE_MODULO[MODULO_DE_PERMISO[k]] in res}
 
 
 def permisos_a_texto(claves):
-    return ",".join(k for k in PERMISOS_KEYS if k in set(claves))
+    claves = set(claves)
+    return ",".join([_MARCA_V2] + [k for k in PERMISOS_KEYS if k in claves])
 
 
 def permisos_usuario(user):
     if user is None or user["rol"] not in COSESA_ROLES:
         return set()
     if user["rol"] == "cosesa_admin":
-        return set(PERMISOS_KEYS)
-    return parse_permisos(_col(user, "permisos"))
+        res = set(PERMISOS_KEYS)
+    else:
+        res = parse_permisos(_col(user, "permisos"))
+    for ver, extra in IMPLICITOS_DE_VER.items():
+        if ver in res:
+            res |= extra
+    return res
 
 
 def puede(clave, user=None):
@@ -725,6 +819,11 @@ def _sin_permiso(mensaje):
     return redirect(destino)
 
 
+# Pantallas de app.py que no son del módulo Avance de obras
+_FUERA_DE_AVANCE = {"index", "login", "logout", "static", "uploaded_file", "plataforma_inicio",
+                    "backup_ahora_route", "restaurar_backup"}
+
+
 @app.before_request
 def controlar_permisos_operador():
     """Chequeo central para operadores COSESA: obra asignada + permiso de la acción."""
@@ -733,8 +832,15 @@ def controlar_permisos_operador():
     user = get_current_user()
     if user is None or user["rol"] != "cosesa":
         return None
+    mios = permisos_usuario(user)
+    if (request.endpoint not in _FUERA_DE_AVANCE and "ver_avance" not in mios
+            and getattr(app.view_functions.get(request.endpoint), "__module__", "") == "app"):
+        if request.is_json or request.path.startswith("/api/"):
+            return jsonify({"ok": False, "error": "No tenés acceso al módulo Avance de obras."}), 403
+        flash("No tenés acceso al módulo Avance de obras. Pedíselo a un administrador.", "error")
+        return redirect(url_for("plataforma_inicio"))
     clave = ENDPOINT_PERMISO.get(request.endpoint)
-    if clave and clave not in permisos_usuario(user):
+    if clave and clave not in mios:
         etiqueta = next((l for k, l, _g, _d in PERMISOS if k == clave), clave)
         return _sin_permiso(f"No tenés permiso para esta acción ({etiqueta}). Pedíselo a un administrador.")
     if not ve_todas_las_obras(user):
@@ -766,8 +872,22 @@ def inject_permisos():
                 bloqueadas.append(_regex_de_regla(rule))
     return {
         "puede": puede, "PERMISOS": PERMISOS, "PERMISOS_DEFAULT": PERMISOS_DEFAULT,
+        "MODULOS_PERMISOS": MODULOS_PERMISOS, "resumen_permisos": resumen_permisos,
         "PERMISOS_GRUPOS": _permisos_agrupados(), "rutas_bloqueadas": bloqueadas,
     }
+
+
+def resumen_permisos(user):
+    """[(módulo, "Editar"/"Solo ver")] para el listado de usuarios."""
+    mios = permisos_usuario(user)
+    out = []
+    for m in MODULOS_PERMISOS:
+        if m["ver"] not in mios:
+            continue
+        edita = [k for _g, lista in m["grupos"] for k, _l, _d in lista if k in mios]
+        total = sum(len(lista) for _g, lista in m["grupos"])
+        out.append((m["nombre"], "Solo ver" if not edita else ("Editar" if len(edita) == total else f"Editar ({len(edita)}/{total})")))
+    return out
 
 
 def _permisos_agrupados():
@@ -1195,7 +1315,15 @@ def _datos_operador_form(db):
     obra_ids = [int(x) for x in request.form.getlist("obras") if x.isdigit()]
     validas = {r["id"] for r in db.execute("SELECT id FROM obras").fetchall()}
     obra_ids = [o for o in obra_ids if o in validas]
-    permisos_txt = permisos_a_texto(request.form.getlist("permisos"))
+    tildados = set(request.form.getlist("permisos"))
+    claves = set()
+    for m in MODULOS_PERMISOS:
+        modo = request.form.get("mod_" + m["id"], "no")
+        if modo in ("ver", "editar"):
+            claves.add(m["ver"])
+        if modo == "editar":
+            claves |= {k for _g, lista in m["grupos"] for k, _l, _d in lista if k in tildados}
+    permisos_txt = permisos_a_texto(claves)
     return obras_todas, obra_ids, permisos_txt
 
 

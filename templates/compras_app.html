@@ -90,6 +90,13 @@ table.compacta .pill{font-size:11.5px;padding:1px 8px}table.compacta tbody tr:nt
 aside.open{transform:none}.menu-btn{display:inline-flex}.yo{display:none}.logo{height:36px}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--faint);font-size:12px}.stack td:empty{display:none}.stack.compacta td{white-space:normal}}
 @media(prefers-reduced-motion:reduce){aside{transition:none}}
+
+/* Permisos: se ocultan los botones de lo que el usuario no puede editar */
+body.no-comp_solicitudes #nSol, body.no-comp_solicitudes #sGuardar, body.no-comp_solicitudes #sReenviar,
+body.no-comp_oc #nOc, body.no-comp_oc #genSel, body.no-comp_oc #sGenOC, body.no-comp_oc #editar, body.no-comp_oc #oEmitir,
+body.no-comp_anular #anular, body.no-comp_anular #reabrir,
+body.no-comp_recepcion #remito, body.no-comp_recepcion #cerrar{ display:none !important; }
+body.no-comp_oc #view [data-k] input[type=checkbox], body.no-comp_oc #selTodo{ visibility:hidden; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -194,7 +201,14 @@ const API = "/compras/api";
 const VERS = {}, RAW = { maestros:{}, solicitudes:{}, ordenes:{} };
 let SEQ = 0, PERM = { aprobar:false, admin:false }, URLS = {}, sincronizando = false;
 const ADMIN_MAESTROS = ["centros","depositos","compradores","formasPago","aprobadores"];
-const puedeM = tipo => PERM.admin || !ADMIN_MAESTROS.includes(tipo);
+const puedeM = tipo => ADMIN_MAESTROS.includes(tipo) ? PERM.admin : puede("comp_maestros");
+const CLAVES_COMPRAS = ["comp_solicitudes","comp_aprobar","comp_oc","comp_anular","comp_recepcion","comp_maestros","comp_admin"];
+let PERMISOS_C = [];
+const puede = k => PERMISOS_C.includes(k);
+function aplicarPermisosBody(){
+  CLAVES_COMPRAS.forEach(k => document.body.classList.toggle("no-"+k, !puede(k)));
+  document.body.classList.toggle("solo-lectura", !CLAVES_COMPRAS.some(puede));
+}
 async function api(metodo, url, body){
   let r;
   try{ r = await fetch(url, { method: metodo, credentials:"same-origin", headers: body ? {"Content-Type":"application/json","Accept":"application/json"} : {"Accept":"application/json"}, body: body ? JSON.stringify(body) : undefined }); }
@@ -219,6 +233,7 @@ async function sincronizar(){
     aplicarDocs(d.docs);
     SEQ = d.seq; S.cfg.proxNumero = d.prox_oc;
     ME = { id: d.usuario.username, name: d.usuario.nombre }; PERM = { aprobar: !!d.usuario.aprobar, admin: !!d.usuario.admin }; URLS = d.urls || {};
+    PERMISOS_C = d.usuario.permisos || []; aplicarPermisosBody();
     const primera = !S.listo.oc; S.listo.m = S.listo.sol = S.listo.oc = true;
     if(primera) pintarUsuario();
     if(cambio) render();
@@ -244,6 +259,7 @@ async function guardarDoc(col, obj){
 }
 async function reservarNumero(){ const d = await api("POST", API+"/oc-numero"); S.cfg.proxNumero = d.n + 1; return d.n; }
 function pintarUsuario(){
+  if(!CLAVES_COMPRAS.some(puede)) setTimeout(() => toast("Tenés acceso de solo lectura a Compras"), 300);
   $("#yoBox").innerHTML = '<b style="color:var(--ink)"></b><br><a href="#" id="lInicio">Inicio</a> · <a href="#" id="lSalir">Salir</a>';
   $("#yoBox b").textContent = ME.name;
   if(URLS.inicio){ $("#aInicio").href = URLS.inicio; $("#lInicio").href = URLS.inicio; }

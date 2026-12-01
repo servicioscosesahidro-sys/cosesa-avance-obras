@@ -16,7 +16,7 @@ el comprador edita la OC). Cada cambio suma un número de secuencia global, y la
 pantalla pide solo lo que cambió desde la última vez.
 
 El número de OC lo reserva el servidor dentro de una transacción, así nunca se
-repite. Aprobar solicitudes y OC exige el permiso "modulo_compras_aprobar" y la
+repite. Aprobar solicitudes y OC exige el permiso "comp_aprobar" y la
 firma se toma siempre del usuario que inició sesión.
 
 Todo vive en la misma base SQLite, así que entra en los backups a GitHub.
@@ -78,13 +78,65 @@ def init_app(app, h):
         return user["nombre"] or user["username"]
 
     def _usa(user):
-        return h.puede("modulo_compras", user)
+        return h.puede("ver_compras", user)
 
     def _aprueba(user):
-        return h.is_admin(user) or h.puede("modulo_compras_aprobar", user)
+        return h.puede("comp_aprobar", user)
 
     def _admin(user):
-        return h.is_admin(user) or h.puede("modulo_compras_admin", user)
+        return h.puede("comp_admin", user)
+
+    CLAVES = ("comp_solicitudes", "comp_aprobar", "comp_oc", "comp_anular", "comp_recepcion", "comp_maestros", "comp_admin")
+
+    def _permisos(user):
+        return [k for k in CLAVES if h.puede(k, user)]
+
+    def _cambios(viejo, nuevo, ignorar=()):
+        return {k for k in set(viejo) | set(nuevo)
+                if k not in ignorar and json.dumps(viejo.get(k), sort_keys=True) != json.dumps(nuevo.get(k), sort_keys=True)}
+
+    def _sin_vinculos_oc(items):
+        return [{k: v for k, v in (it or {}).items() if k != "oc"} for it in (items or [])]
+
+    def _permiso_necesario(col, did, viejo, data):
+        """Permisos que hacen falta para este guardado (según qué cambió)."""
+        if col == "maestros":
+            return {"comp_admin" if did.split("-")[0] in MAESTROS_ADMIN else "comp_maestros"}
+        if col == "solicitudes":
+            if not viejo:
+                return {"comp_solicitudes"}
+            necesita = set()
+            if json.dumps(viejo.get("decision"), sort_keys=True) != json.dumps(data.get("decision"), sort_keys=True):
+                if data.get("decision"):
+                    necesita.add("comp_aprobar")
+                else:
+                    necesita.add("comp_solicitudes")     # volver a "solicitada" es editarla
+            elif viejo.get("estado") != data.get("estado"):
+                necesita.add("comp_solicitudes")
+            resto = _cambios(viejo, data, ignorar=("decision", "log", "ocNumero", "items", "estado"))
+            if resto or _sin_vinculos_oc(viejo.get("items")) != _sin_vinculos_oc(data.get("items")):
+                necesita.add("comp_solicitudes")
+            elif (json.dumps(viejo.get("items")) != json.dumps(data.get("items"))
+                  or viejo.get("ocNumero") != data.get("ocNumero")) and not necesita:
+                necesita.add("comp_oc")                 # solo se marcaron los artículos con su OC al emitirla
+            return necesita or {"ver_compras"}
+        # ordenes
+        if not viejo:
+            return {"comp_oc"}
+        necesita = set()
+        cambios = _cambios(viejo, data, ignorar=("log", "aprobacion", "_quitarPorEdicion"))
+        if "recepciones" in cambios or ("cierre" in cambios and data.get("estado") == "cerrada"):
+            necesita.add("comp_recepcion")
+            cambios -= {"recepciones", "cierre", "estado"}
+        if data.get("estado") == "anulada" and viejo.get("estado") != "anulada":
+            necesita.add("comp_anular")
+            cambios -= {"estado", "anulacion"}
+        if (data.get("reabierta") and not viejo.get("reabierta")) or "cierresAnteriores" in cambios:
+            necesita.add("comp_anular")
+            cambios -= {"estado", "reabierta", "cierresAnteriores", "cierre"}
+        if cambios or data.get("_quitarPorEdicion"):
+            necesita.add("comp_oc")
+        return necesita or {"ver_compras"}
 
     def _meta(db, clave, defecto="0"):
         r = db.execute("SELECT valor FROM compras_meta WHERE clave = ?", (clave,)).fetchone()
@@ -147,7 +199,7 @@ def init_app(app, h):
         return jsonify({
             "ok": True, "seq": seq, "completo": desde <= 0, "docs": docs, "prox_oc": prox,
             "usuario": {"nombre": _nombre(user), "username": user["username"],
-                        "aprobar": _aprueba(user), "admin": _admin(user)},
+                        "aprobar": _aprueba(user), "admin": _admin(user), "permisos": _permisos(user)},
             "urls": {"inicio": url_for("plataforma_inicio"), "logout": url_for("logout")},
         })
 
@@ -164,8 +216,6 @@ def init_app(app, h):
         col, did, data, v = body.get("col"), body.get("id"), body.get("data"), body.get("v")
         if not _valida(col, did) or not isinstance(data, dict):
             return _err("Datos inválidos.")
-        if col == "maestros" and did.split("-")[0] in MAESTROS_ADMIN and not _admin(user):
-            return _err("Solo un administrador de Compras puede cambiar " + did.split("-")[0] + ".", 403)
         db = get_db()
         try:
             db.execute("BEGIN IMMEDIATE")
@@ -180,6 +230,10 @@ def init_app(app, h):
                     viejo = json.loads(row["data"])
                 except ValueError:
                     viejo = {}
+            faltan = [k for k in _permiso_necesario(col, did, viejo, data) if not h.puede(k, user)]
+            if faltan:
+                db.rollback()
+                return _err("No tenés permiso para este cambio en Compras. Pedíselo a un administrador.", 403)
             # Firmas: solo con permiso, y siempre con el usuario que inició sesión
             if col == "ordenes":
                 if json.dumps(viejo.get("aprobacion"), sort_keys=True) != json.dumps(data.get("aprobacion"), sort_keys=True):
@@ -227,8 +281,9 @@ def init_app(app, h):
             return _err("Datos inválidos.")
         if col == "ordenes":
             return _err("Las órdenes de compra no se borran: se anulan.", 403)
-        if col == "maestros" and did.split("-")[0] in MAESTROS_ADMIN and not _admin(user):
-            return _err("Solo un administrador de Compras puede cambiar " + did.split("-")[0] + ".", 403)
+        clave = ("comp_admin" if did.split("-")[0] in MAESTROS_ADMIN else "comp_maestros") if col == "maestros" else "comp_solicitudes"
+        if not h.puede(clave, user):
+            return _err("No tenés permiso para este cambio en Compras. Pedíselo a un administrador.", 403)
         db = get_db()
         try:
             db.execute("BEGIN IMMEDIATE")

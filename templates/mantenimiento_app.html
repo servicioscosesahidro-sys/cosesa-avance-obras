@@ -463,6 +463,18 @@ textarea{ resize:vertical; min-height:70px; }
 .pill-tipo.solo{ margin-left:0; }
 .pill-tipo.prev{ background:#e3f1fb; color:#0b6aa8; } .pill-tipo.corr{ background:#fdeee0; color:#a5520c; }
 .tareas-lista{ margin:8px 0 0; padding-left:18px; font-size:13px; color:var(--ink-soft); } .tareas-lista li{ margin:2px 0; }
+
+/* Permisos: se ocultan los botones de lo que el usuario no puede editar */
+body.no-mant_solicitudes [data-action="sol-revisada"], body.no-mant_solicitudes [data-action="sol-resolver"], body.no-mant_solicitudes [data-action="sol-reabrir"],
+body.no-mant_ordenes [data-nav="orden"], body.no-mant_ordenes [data-nav="generar"], body.no-mant_ordenes [data-ot-estado], body.no-mant_ordenes #otCopiar,
+body.no-mant_ordenes #otGuardar, body.no-mant_ordenes [data-action="edit-consumables"], body.no-mant_ordenes #ordSubmit, body.no-mant_ordenes #genSubmit,
+body.no-mant_tareas_taller #ttCrearBtn, body.no-mant_anular [data-action="void-maint"],
+body.no-mant_equipos [data-action="machine-new"], body.no-mant_equipos [data-action="machine-edit"], body.no-mant_equipos [data-action="machine-delete"], body.no-mant_equipos [data-action="tt-vincular"],
+body.no-mant_planes [data-action^="plantipo-"], body.no-mant_planes [data-action^="task-"], body.no-mant_planes [data-action="plan-task-new"],
+body.no-mant_horas [data-action="edit-meter"], body.no-mant_horas [data-action="import-meters"], body.no-mant_horas [data-action="import-easytrack"], body.no-mant_horas [data-action="sync-easytrack"],
+body.no-mant_stock [data-action="stock-adjust"], body.no-mant_stock [data-action="stock-remito"],
+body.no-mant_repuestos [data-action^="part-"]{ display:none !important; }
+body.no-mant_ordenes #otForm input, body.no-mant_ordenes #otForm textarea, body.no-mant_ordenes #otForm select{ pointer-events:none; background:#f6f7f9; }
 </style>
 
 <svg width="0" height="0" style="position:absolute">
@@ -557,6 +569,27 @@ function currentUser(){
   return PLATFORM.usuario ? { id:"me", nombre: PLATFORM.usuario.nombre, rol: PLATFORM.usuario.admin ? "admin" : "usuario" } : null;
 }
 function isAdmin(){ return !!(PLATFORM.usuario && PLATFORM.usuario.admin); }
+/* Permisos de edición del usuario en Mantenimiento (se eligen en Usuarios de la plataforma) */
+var PERMISOS_MANT = ["mant_ordenes","mant_solicitudes","mant_tareas_taller","mant_anular","mant_equipos","mant_planes","mant_horas","mant_stock","mant_repuestos","mant_alertas"];
+function puede(k){ return !!(PLATFORM.usuario && (PLATFORM.usuario.permisos||[]).indexOf(k) >= 0); }
+function soloLectura(){ return !PERMISOS_MANT.some(puede); }
+function aplicarPermisosBody(){
+  PERMISOS_MANT.forEach(function(k){ document.body.classList.toggle("no-"+k, !puede(k)); });
+  document.body.classList.toggle("solo-lectura", soloLectura());
+  if(soloLectura()) setTimeout(function(){ setSync("", "Solo lectura"); }, 0);
+}
+/* Qué permiso pide cada botón (data-action) */
+var PERMISO_ACCION = {
+  "sol-revisada":"mant_solicitudes", "sol-resolver":"mant_solicitudes", "sol-reabrir":"mant_solicitudes",
+  "plan-task-new":"mant_planes", "plantipo-new":"mant_planes", "plantipo-edit":"mant_planes", "plantipo-del":"mant_planes", "plantipo-asignar":"mant_planes",
+  "task-new":"mant_planes", "task-edit":"mant_planes", "task-delete":"mant_planes",
+  "edit-meter":"mant_horas", "import-meters":"mant_horas", "import-easytrack":"mant_horas", "sync-easytrack":"mant_horas",
+  "tt-vincular":"mant_equipos", "machine-new":"mant_equipos", "machine-edit":"mant_equipos", "machine-delete":"mant_equipos",
+  "alert-save-settings":"mant_alertas", "alert-simulate-send":"mant_alertas",
+  "stock-adjust":"mant_stock", "stock-remito":"mant_stock",
+  "part-new":"mant_repuestos", "part-edit":"mant_repuestos", "part-delete":"mant_repuestos",
+  "void-maint":"mant_anular", "edit-consumables":"mant_ordenes"
+};
 function doLogout(){ location.href = PLATFORM.urls.logout || "/logout"; }
 
 /* ================= UTIL ================= */
@@ -634,6 +667,7 @@ function apiJSON(method, url, body){
    tenía esta pantalla: si otro usuario guardó antes, el servidor lo rechaza
    (409), se recarga lo último y se avisa, así nunca se pisa el stock. */
 function saveState(){
+  if(soloLectura()){ return Promise.resolve(false); }   // acceso de solo lectura: no se guarda nada
   var gen = saveGen;
   var payload = JSON.stringify(state);
   pendingSaves++;
@@ -668,7 +702,7 @@ function saveState(){
 function loadState(){
   return apiJSON("GET", API+"/estado").then(function(res){
     if(!res.d.ok) throw new Error(res.d.error || "No se pudieron cargar los datos");
-    PLATFORM.usuario = res.d.usuario; PLATFORM.urls = res.d.urls || {};
+    PLATFORM.usuario = res.d.usuario; PLATFORM.urls = res.d.urls || {}; aplicarPermisosBody();
     serverVersion = res.d.version;
     state = normalizeState(res.d.doc);
     var sembrado = state.__sembrado; delete state.__sembrado;
@@ -791,7 +825,7 @@ var NAV = [
 
 function renderSidebarNav(){
   var c = counts();
-  var admin = isAdmin();
+  var admin = puede("mant_alertas");
   var out = NAV.filter(function(item){ return !item.adminOnly || admin; }).map(function(item){
     if(item.section) return '<div class="nav-section-label">'+escapeHtml(item.section)+'</div>';
     var active = route.view===item.view ? " active":"";
@@ -972,7 +1006,7 @@ function renderMaintTable(list, showMachineFilterNote){
       '<td><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap;">'+
         '<button class="btn btn-ghost btn-sm" data-action="print-maint" data-id="'+rec.id+'" title="Imprimir orden de mantenimiento"><svg><use href="#i-print"/></svg></button>'+
         '<button class="btn btn-secondary btn-sm" data-nav="ot" data-id="'+rec.id+'" title="Abrir la orden"><svg><use href="#i-edit"/></svg>Abrir</button>'+
-        (rec.estado!=="anulado" && isAdmin() ? '<button class="btn btn-ghost btn-sm" data-action="void-maint" data-id="'+rec.id+'"><svg><use href="#i-ban"/></svg>Anular</button>' : '')+
+        (rec.estado!=="anulado" && puede("mant_anular") ? '<button class="btn btn-ghost btn-sm" data-action="void-maint" data-id="'+rec.id+'"><svg><use href="#i-ban"/></svg>Anular</button>' : '')+
       '</div></td>'+
     '</tr>';
   }).join("");
@@ -996,7 +1030,7 @@ function viewFlota(){
         }).join("")+
       '</div>'+
     '</div>'+
-    (isAdmin() ? '<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-secondary btn-sm" data-action="import-easytrack"><svg><use href="#i-upload"/></svg>Importar Easytrack</button><button class="btn btn-secondary btn-sm" data-action="import-meters"><svg><use href="#i-gauge"/></svg>Cargar medidores</button><button class="btn btn-secondary btn-sm" data-action="tt-vincular"><svg><use href="#i-layers"/></svg>Vincular con Tareas taller</button><button class="btn btn-primary btn-sm" data-action="machine-new"><svg><use href="#i-plus"/></svg>Nueva máquina</button></div>' : '')+
+    (puede("mant_horas") ? '<div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn btn-secondary btn-sm" data-action="import-easytrack"><svg><use href="#i-upload"/></svg>Importar Easytrack</button><button class="btn btn-secondary btn-sm" data-action="import-meters"><svg><use href="#i-gauge"/></svg>Cargar medidores</button><button class="btn btn-secondary btn-sm" data-action="tt-vincular"><svg><use href="#i-layers"/></svg>Vincular con Tareas taller</button><button class="btn btn-primary btn-sm" data-action="machine-new"><svg><use href="#i-plus"/></svg>Nueva máquina</button></div>' : '')+
   '</div>';
 
   var any = false;
@@ -1054,13 +1088,13 @@ function viewMachineDetail(id){
         '<span class="pill '+meta0.cls+'" style="margin-bottom:8px;"><svg><use href="#'+meta0.icon+'"/></svg>'+meta0.label+'</span>'+
         '<div style="font-family:var(--font-display); font-size:26px; font-weight:700;">'+meterSummary(m)+'</div>'+
         (m.easytrack && m.easytrack.ultimaImportacion ? '<div class="cell-muted" style="font-size:11.5px;">Easytrack: última importación '+fmtDate(m.easytrack.ultimaImportacion)+'</div>' : '')+
-        (isAdmin() ? '<div style="display:flex; gap:6px; justify-content:flex-end; margin-top:4px; flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" data-action="machine-edit" data-id="'+m.id+'"><svg><use href="#i-edit"/></svg>Datos</button><button class="btn btn-ghost btn-sm" data-action="edit-meter" data-id="'+m.id+'"><svg><use href="#i-gauge"/></svg>Medidores</button><button class="btn btn-ghost btn-sm" data-action="machine-delete" data-id="'+m.id+'"><svg><use href="#i-x"/></svg>Eliminar</button></div>' : '<div class="cell-muted" style="font-size:11.5px;">El medidor se actualiza al generar un mantenimiento</div>')+
+        (puede("mant_equipos") ? '<div style="display:flex; gap:6px; justify-content:flex-end; margin-top:4px; flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" data-action="machine-edit" data-id="'+m.id+'"><svg><use href="#i-edit"/></svg>Datos</button><button class="btn btn-ghost btn-sm" data-action="edit-meter" data-id="'+m.id+'"><svg><use href="#i-gauge"/></svg>Medidores</button><button class="btn btn-ghost btn-sm" data-action="machine-delete" data-id="'+m.id+'"><svg><use href="#i-x"/></svg>Eliminar</button></div>' : '<div class="cell-muted" style="font-size:11.5px;">El medidor se actualiza al generar un mantenimiento</div>')+
       '</div>'+
     '</div>'+
   '</div>';
 
   html += '<div class="section-head"><h2>Plan de mantenimiento</h2><div style="display:flex; gap:8px;">'+
-    (isAdmin() ? '<button class="btn btn-secondary btn-sm" data-action="task-new" data-id="'+m.id+'"><svg><use href="#i-plus"/></svg>Agregar plan</button>' : '')+
+    (puede("mant_planes") ? '<button class="btn btn-secondary btn-sm" data-action="task-new" data-id="'+m.id+'"><svg><use href="#i-plus"/></svg>Agregar plan</button>' : '')+
     '<button class="btn btn-primary btn-sm" data-nav="generar" data-id="'+m.id+'"><svg><use href="#i-wrench"/></svg>Generar mantenimiento</button>'+
   '</div></div>';
   html += '<div style="display:flex; flex-direction:column; gap:12px; margin-bottom:24px;">';
@@ -1074,7 +1108,7 @@ function viewMachineDetail(id){
         '<div class="cell-muted" style="font-size:12.5px;">'+capit(fmtFrec(t.intervalo, tUnit(t,m)))+' · '+txtUltimo(t, m)+'</div></div>'+
         '<div style="display:flex; align-items:center; gap:8px;">'+
           '<span class="pill '+meta.cls+'"><svg><use href="#'+meta.icon+'"/></svg>'+meta.label+'</span>'+
-          (isAdmin() ? '<button class="btn btn-ghost btn-sm" data-action="task-edit" data-mid="'+m.id+'" data-id="'+t.id+'" title="Editar tarea"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="task-delete" data-mid="'+m.id+'" data-id="'+t.id+'" title="Eliminar tarea"><svg><use href="#i-x"/></svg></button>' : '')+
+          (puede("mant_planes") ? '<button class="btn btn-ghost btn-sm" data-action="task-edit" data-mid="'+m.id+'" data-id="'+t.id+'" title="Editar tarea"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="task-delete" data-mid="'+m.id+'" data-id="'+t.id+'" title="Eliminar tarea"><svg><use href="#i-x"/></svg></button>' : '')+
         '</div>'+
       '</div>'+
       htmlTareasLista(t.tareas, 6)+
@@ -1120,7 +1154,7 @@ function viewPlanes(){
         return '<button class="tab-btn'+(filter===k?" active":"")+'" data-action="plan-filter" data-key="'+k+'">'+labels[k]+' ('+(k==="todos"?rows.length:rows.filter(function(r){return r.pr.status===k;}).length)+')</button>';
       }).join("")+
     '</div>'+
-    (isAdmin() ? '<button class="btn btn-secondary btn-sm" data-action="plan-task-new"><svg><use href="#i-plus"/></svg>Agregar plan a una unidad</button>' : '')+
+    (puede("mant_planes") ? '<button class="btn btn-secondary btn-sm" data-action="plan-task-new"><svg><use href="#i-plus"/></svg>Agregar plan a una unidad</button>' : '')+
   '</div>';
 
   html += '<div class="table-wrap"><table><thead><tr><th>Máquina</th><th>Tarea</th><th>Intervalo</th><th>Último service</th><th>Avance</th><th>Estado</th><th></th></tr></thead><tbody>';
@@ -1137,7 +1171,7 @@ function viewPlanes(){
       '<td style="min-width:140px;"><div class="progress"><i style="width:'+(r.pr.pct*100).toFixed(0)+'%; background:'+meta.bar+';"></i></div></td>'+
       '<td><span class="pill '+meta.cls+'"><svg><use href="#'+meta.icon+'"/></svg>'+meta.label+'</span></td>'+
       '<td><div style="display:flex; gap:6px; justify-content:flex-end;">'+
-        (isAdmin() ? '<button class="btn btn-ghost btn-sm" data-action="task-edit" data-mid="'+r.m.id+'" data-id="'+r.t.id+'" title="Editar tarea"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="task-delete" data-mid="'+r.m.id+'" data-id="'+r.t.id+'" title="Eliminar tarea"><svg><use href="#i-x"/></svg></button>' : '')+
+        (puede("mant_planes") ? '<button class="btn btn-ghost btn-sm" data-action="task-edit" data-mid="'+r.m.id+'" data-id="'+r.t.id+'" title="Editar tarea"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="task-delete" data-mid="'+r.m.id+'" data-id="'+r.t.id+'" title="Eliminar tarea"><svg><use href="#i-x"/></svg></button>' : '')+
         '<button class="btn btn-primary btn-sm" data-nav="generar" data-id="'+r.m.id+'" data-sub="'+r.t.id+'">Generar</button>'+
       '</div></td>'+
     '</tr>';
@@ -1148,7 +1182,7 @@ function viewPlanes(){
   document.getElementById("view").innerHTML = html;
 }
 function openPlanMachinePicker(){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el plan de mantenimiento", "err"); return; }
+  if(!puede("mant_planes")){ toast("No tenés permiso para editar el plan de mantenimiento", "err"); return; }
   if(state.machines.length===0){ toast("Primero creá una máquina o vehículo", "err"); return; }
   showModal(
     '<div class="modal-body"><h3>Agregar plan a una unidad</h3>'+
@@ -1239,8 +1273,8 @@ function viewStock(){
     '</div>'+
     '<div style="display:flex; gap:8px;">'+
       '<button class="btn btn-secondary btn-sm" data-action="export-stock"><svg><use href="#i-history"/></svg>Exportar CSV</button>'+
-      (isAdmin() ? '<button class="btn btn-secondary btn-sm" data-action="stock-remito"><svg><use href="#i-upload"/></svg>Ingreso por remito</button>' : '')+
-      (isAdmin() ? '<button class="btn btn-primary btn-sm" data-action="part-new"><svg><use href="#i-plus"/></svg>Nuevo repuesto</button>' : '')+
+      (puede("mant_stock") ? '<button class="btn btn-secondary btn-sm" data-action="stock-remito"><svg><use href="#i-upload"/></svg>Ingreso por remito</button>' : '')+
+      (puede("mant_repuestos") ? '<button class="btn btn-primary btn-sm" data-action="part-new"><svg><use href="#i-plus"/></svg>Nuevo repuesto</button>' : '')+
     '</div>'+
   '</div>';
 
@@ -1260,7 +1294,7 @@ function viewStock(){
       '<td><div style="display:flex; gap:4px;">'+
         '<button class="btn btn-ghost btn-sm" data-action="stock-adjust" data-id="'+p.id+'" data-dir="in" title="Ingreso"><svg><use href="#i-pkg-plus"/></svg></button>'+
         '<button class="btn btn-ghost btn-sm" data-action="stock-adjust" data-id="'+p.id+'" data-dir="out" title="Salida"><svg><use href="#i-pkg-minus"/></svg></button>'+
-        (isAdmin() ? '<button class="btn btn-ghost btn-sm" data-action="part-edit" data-id="'+p.id+'" title="Editar repuesto"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="part-delete" data-id="'+p.id+'" title="Eliminar repuesto"><svg><use href="#i-x"/></svg></button>' : '')+
+        (puede("mant_repuestos") ? '<button class="btn btn-ghost btn-sm" data-action="part-edit" data-id="'+p.id+'" title="Editar repuesto"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="part-delete" data-id="'+p.id+'" title="Eliminar repuesto"><svg><use href="#i-x"/></svg></button>' : '')+
       '</div></td>'+
     '</tr>';
   });
@@ -1383,7 +1417,7 @@ function viewAlertas(){
   document.getElementById("view").innerHTML = html;
 }
 function saveAlertSettings(){
-  if(!isAdmin()){ toast("Solo un administrador puede configurar las alertas", "err"); return; }
+  if(!puede("mant_alertas")){ toast("No tenés permiso para configurar las alertas", "err"); return; }
   var enabled = document.getElementById("alEnabled").checked;
   var emails = document.getElementById("alEmails").value.split(",").map(function(e){ return e.trim(); }).filter(Boolean);
   state.alertSettings = { enabled: enabled, emails: emails };
@@ -1392,7 +1426,7 @@ function saveAlertSettings(){
   render();
 }
 function simulateAlertSend(){
-  if(!isAdmin()){ toast("Solo un administrador puede simular el envío", "err"); return; }
+  if(!puede("mant_alertas")){ toast("No tenés permiso para simular el envío", "err"); return; }
   var vencidos=0, critStock=0;
   state.machines.forEach(function(m){ m.tasks.forEach(function(t){ if(taskProgress(t, m).status==="crit") vencidos++; }); });
   state.parts.forEach(function(p){ if(partStatus(p)==="crit") critStock++; });
@@ -1988,7 +2022,7 @@ function sembrarUnidadesEasytrack(st){
 
 /* ================= IMPORTAR REPORTE DE EASYTRACK ================= */
 function openEasytrackModal(){
-  if(!isAdmin()){ toast("Solo quien administra Mantenimiento puede importar el reporte de Easytrack", "err"); return; }
+  if(!puede("mant_horas")){ toast("No tenés permiso para importar el reporte de Easytrack", "err"); return; }
   showModal(
     '<div class="modal-body" style="max-height:84vh; overflow-y:auto;">'+
       '<h3>Importar reporte de Easytrack</h3>'+
@@ -2119,7 +2153,7 @@ function cargarEstadoEasytrack(){
       cls = "banner-info"; txt = '<b>Sincronizando con Easytrack…</b>';
     }
     box.innerHTML = '<div class="banner '+cls+'" style="align-items:center;"><svg><use href="#i-refresh"/></svg><div style="flex:1;">'+txt+'</div>'+
-      (d.configurado && isAdmin() ? '<button class="btn btn-secondary btn-sm" data-action="sync-easytrack"><svg><use href="#i-refresh"/></svg>Sincronizar ahora</button>' : '')+'</div>';
+      (d.configurado && puede("mant_horas") ? '<button class="btn btn-secondary btn-sm" data-action="sync-easytrack"><svg><use href="#i-refresh"/></svg>Sincronizar ahora</button>' : '')+'</div>';
   });
 }
 function fmtFechaHoraUTC(s){
@@ -2251,7 +2285,7 @@ function viewOT(id){
   }
   btns.push('<button class="btn btn-secondary btn-sm" data-action="print-maint" data-id="'+rec.id+'"><svg><use href="#i-print"/></svg>Imprimir</button>');
   btns.push('<button class="btn btn-secondary btn-sm" id="otCopiar"><svg><use href="#i-layers"/></svg>Copiar a otra unidad</button>');
-  if(!anulada && isAdmin()) btns.push('<button class="btn btn-ghost btn-sm" data-action="void-maint" data-id="'+rec.id+'"><svg><use href="#i-ban"/></svg>Anular</button>');
+  if(!anulada && puede("mant_anular")) btns.push('<button class="btn btn-ghost btn-sm" data-action="void-maint" data-id="'+rec.id+'"><svg><use href="#i-ban"/></svg>Anular</button>');
 
   var sol = rec.solicitud;
   var html = '<div style="margin-bottom:12px;"><button class="btn btn-ghost btn-sm" data-nav="historial"><svg><use href="#i-arrow-left"/></svg>Volver a órdenes</button></div>'+
@@ -2829,7 +2863,7 @@ function viewGenerar(preId, preTask){
     var wrap = document.getElementById("genTaskWrap");
     if(!m){ wrap.innerHTML = ""; return; }
     if(tipoSel()==="correctivo"){ renderCorrectivo(m); return; }
-    var admin = isAdmin();
+    var admin = puede("mant_planes");
     var sel = (preTask && m.id===preId) ? preTask : (m.tasks[0] ? m.tasks[0].id : (admin ? (planesTipoOrdenados()[0] ? "tpl:"+planesTipoOrdenados()[0].id : "new") : ""));
     if(!m.tasks.length && !admin){
       wrap.innerHTML = '<div class="banner banner-warn"><svg><use href="#i-alert"/></svg><div>Esta unidad todavía no tiene planes de mantenimiento. Pedile a quien administra Mantenimiento que le asigne uno, o cargá un mantenimiento <b>Correctivo</b>.</div></div>';
@@ -3041,13 +3075,13 @@ function htmlPlanesTipo(){
     return n;
   };
   var html = '<div class="section-head" style="margin-top:26px;"><h2>Planes predeterminados</h2><div style="display:flex; gap:8px; align-items:center;"><span class="hint">Se pueden asignar a cualquier unidad</span>'+
-    (isAdmin() ? '<button class="btn btn-primary btn-sm" data-action="plantipo-new"><svg><use href="#i-plus"/></svg>Nuevo plan predeterminado</button>' : '')+'</div></div>';
+    (puede("mant_planes") ? '<button class="btn btn-primary btn-sm" data-action="plantipo-new"><svg><use href="#i-plus"/></svg>Nuevo plan predeterminado</button>' : '')+'</div></div>';
   if(!lista.length) return html + emptyState("i-clip","Todavía no hay planes predeterminados.");
   html += '<div class="table-wrap"><table style="min-width:520px;"><thead><tr><th>Plan</th><th>Vence por</th><th>Frecuencia</th><th>Unidades que lo usan</th><th></th></tr></thead><tbody>'+
     lista.map(function(p){
       return '<tr><td class="cell-strong">'+escapeHtml(p.nombre)+(lineasTareas(p.tareas).length ? '<div class="cell-muted" style="font-size:11.5px; font-weight:500;">'+lineasTareas(p.tareas).length+' tarea(s) cargada(s)</div>' : '')+'</td><td>'+(esTiempo(p.unidad) ? "Período (fecha)" : VENCE_LABEL[p.unidad])+'</td><td class="mono">'+fmtFrec(p.intervalo, p.unidad)+'</td><td class="mono">'+usos(p)+'</td>'+
         '<td><div style="display:flex; gap:4px; justify-content:flex-end;">'+
-          (isAdmin() ? '<button class="btn btn-ghost btn-sm" data-action="plantipo-asignar" data-id="'+p.id+'" title="Asignar a unidades"><svg><use href="#i-truck"/></svg>Asignar</button>'+
+          (puede("mant_planes") ? '<button class="btn btn-ghost btn-sm" data-action="plantipo-asignar" data-id="'+p.id+'" title="Asignar a unidades"><svg><use href="#i-truck"/></svg>Asignar</button>'+
             '<button class="btn btn-ghost btn-sm" data-action="plantipo-edit" data-id="'+p.id+'" title="Editar"><svg><use href="#i-edit"/></svg></button>'+
             '<button class="btn btn-ghost btn-sm" data-action="plantipo-del" data-id="'+p.id+'" title="Eliminar del catálogo"><svg><use href="#i-x"/></svg></button>' : '')+
         '</div></td></tr>';
@@ -3056,7 +3090,7 @@ function htmlPlanesTipo(){
   return html;
 }
 function openPlanTipoModal(id){
-  if(!isAdmin()){ toast("Solo quien administra Mantenimiento puede editar los planes", "err"); return; }
+  if(!puede("mant_planes")){ toast("No tenés permiso para editar los planes", "err"); return; }
   var p = id ? getPlanTipo(id) : null;
   showModal('<div class="modal-body"><h3>'+(p?"Editar plan predeterminado":"Nuevo plan predeterminado")+'</h3>'+
     '<div class="field"><label>Nombre del plan</label><input type="text" id="ptNombre" value="'+escapeHtml(p?p.nombre:"")+'" placeholder="Ej: Cambio de aceite y filtros" /></div>'+
@@ -3131,7 +3165,7 @@ function render(){
   if(resetB) resetB.style.display = isAdmin() ? "" : "none";
   var v = route.view;
   if(v==="usuarios"){ v = "dashboard"; route = { view:"dashboard", params:{} }; }
-  if(v==="alertas" && !isAdmin()){ toast("Esa sección es solo para administradores", "err"); v = "dashboard"; route = { view:"dashboard", params:{} }; }
+  if(v==="alertas" && !puede("mant_alertas")){ toast("No tenés permiso para esa sección", "err"); v = "dashboard"; route = { view:"dashboard", params:{} }; }
   if(v==="dashboard") viewDashboard();
   else if(v==="flota") route.params.id ? viewMachineDetail(route.params.id) : viewFlota();
   else if(v==="planes") viewPlanes();
@@ -3167,6 +3201,7 @@ document.addEventListener("click", function(e){
   var act = e.target.closest("[data-action]");
   if(!act) return;
   var action = act.dataset.action;
+  if(PERMISO_ACCION[action] && !puede(PERMISO_ACCION[action])){ toast("No tenés permiso para esta acción", "err"); return; }
 
   if(action==="sol-filter"){ window.__solFiltro = act.dataset.key; viewSolicitudes(); }
   else if(action==="sol-revisada"){
@@ -3216,7 +3251,7 @@ document.addEventListener("click", function(e){
 });
 
 function openMeterModal(machineId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el medidor manualmente", "err"); return; }
+  if(!puede("mant_horas")){ toast("No tenés permiso para editar el medidor manualmente", "err"); return; }
   var m = getMachine(machineId);
   ensureMeters(m);
   showModal(
@@ -3238,7 +3273,7 @@ function openMeterModal(machineId){
 }
 
 function openImportMetersModal(){
-  if(!isAdmin()){ toast("Solo un administrador puede importar lecturas de medidor", "err"); return; }
+  if(!puede("mant_horas")){ toast("No tenés permiso para importar lecturas de medidor", "err"); return; }
   var list = state.machines.slice().sort(function(a,b){ return a.nombre.localeCompare(b.nombre); });
   setTimeout(function(){ var md = document.querySelector("#modalRoot .modal"); if(md) md.style.maxWidth = "640px"; }, 0);
   var rows = list.map(function(m){
@@ -3294,7 +3329,7 @@ function openStockModal(partId, dir){
 }
 
 function openRemitoModal(){
-  if(!isAdmin()){ toast("Solo un administrador puede cargar ingresos de stock", "err"); return; }
+  if(!puede("mant_stock")){ toast("No tenés permiso para cargar ingresos de stock", "err"); return; }
   var partsSorted = state.parts.slice().sort(function(a,b){ return a.nombre.localeCompare(b.nombre); });
   var rowIdx = 0;
   function rowHtml(){
@@ -3358,7 +3393,7 @@ function openRemitoModal(){
 }
 
 function openPartModal(partId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_repuestos")){ toast("No tenés permiso para esta acción", "err"); return; }
   var editing = partId ? getPart(partId) : null;
   showModal(
     '<div class="modal-body"><h3>'+(editing?"Editar repuesto":"Nuevo repuesto")+'</h3>'+
@@ -3397,7 +3432,7 @@ function openPartModal(partId){
   };
 }
 function deletePart(partId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_repuestos")){ toast("No tenés permiso para esta acción", "err"); return; }
   var p = getPart(partId);
   if(!p) return;
   var usedBy = state.machines.filter(function(m){ return m.tasks.some(function(t){ return t.parts.some(function(tp){ return tp.partId===partId; }); }); });
@@ -3421,7 +3456,7 @@ function deletePart(partId){
 
 /* ================= GESTIÓN DE MÁQUINAS Y TAREAS (admin) ================= */
 function openMachineModal(machineId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_equipos")){ toast("No tenés permiso para esta acción", "err"); return; }
   var editing = machineId ? getMachine(machineId) : null;
   showModal(
     '<div class="modal-body"><h3>'+(editing?"Editar máquina":"Nueva máquina o vehículo")+'</h3>'+
@@ -3465,7 +3500,7 @@ function openMachineModal(machineId){
   };
 }
 function deleteMachine(machineId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_equipos")){ toast("No tenés permiso para esta acción", "err"); return; }
   var m = getMachine(machineId);
   if(!m) return;
   confirmModal({
@@ -3483,7 +3518,7 @@ function deleteMachine(machineId){
 }
 
 function openTaskModal(machineId, taskId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_planes")){ toast("No tenés permiso para esta acción", "err"); return; }
   var m = getMachine(machineId);
   if(!m) return;
   var editing = taskId ? getTask(m, taskId) : null;
@@ -3674,7 +3709,7 @@ function openTaskModal(machineId, taskId){
   };
 }
 function deleteTask(machineId, taskId){
-  if(!isAdmin()){ toast("Solo un administrador puede editar el catálogo", "err"); return; }
+  if(!puede("mant_planes")){ toast("No tenés permiso para esta acción", "err"); return; }
   var m = getMachine(machineId);
   if(!m) return;
   var t = getTask(m, taskId);
@@ -3694,7 +3729,7 @@ function deleteTask(machineId, taskId){
 }
 
 function voidMaintenance(id){
-  if(!isAdmin()){ toast("Solo un administrador puede anular mantenimientos", "err"); return; }
+  if(!puede("mant_anular")){ toast("No tenés permiso para anular mantenimientos", "err"); return; }
   var rec = state.maintenances.find(function(r){ return r.id===id; });
   if(!rec || rec.estado==="anulado") return;
   confirmModal({
@@ -3810,7 +3845,7 @@ function printMaintenance(id){
 }
 
 function openEditConsumablesModal(id){
-  if(!isAdmin()){ toast("Solo un administrador puede editar los consumibles de una orden", "err"); return; }
+  if(!puede("mant_ordenes")){ toast("No tenés permiso para editar los consumibles de una orden", "err"); return; }
   var rec = state.maintenances.find(function(r){ return r.id===id; });
   if(!rec || rec.estado==="anulado") return;
   var m = getMachine(rec.machineId);

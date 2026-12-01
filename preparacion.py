@@ -105,8 +105,11 @@ def init_app(app, h):
     def _usuario_txt(user):
         return user["nombre"] or user["username"]
 
-    def _puede_editar(user):
-        return h.puede("preparacion", user)
+    def _puede_ver(user):
+        return h.puede("ver_preparacion", user)
+
+    def _p(clave, user):
+        return h.puede(clave, user)
 
     def _err(msg, code=400, **extra):
         return jsonify({"ok": False, "error": msg, **extra}), code
@@ -131,9 +134,9 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_panel():
         user = h.get_current_user()
-        if not _puede_editar(user):
-            flash("No tenés permiso para ver la preparación de obra. Pedíselo a un administrador.", "error")
-            return redirect(url_for("cosesa_dashboard"))
+        if not _puede_ver(user):
+            flash("No tenés acceso a la preparación de obra. Pedíselo a un administrador.", "error")
+            return redirect(url_for("plataforma_inicio"))
         resp = send_file(PANEL_HTML, mimetype="text/html", max_age=0)
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -142,8 +145,8 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_api_estado():
         user = h.get_current_user()
-        if not _puede_editar(user):
-            return _err("Sin permiso para la preparación de obra.", 403)
+        if not _puede_ver(user):
+            return _err("Sin acceso a la preparación de obra.", 403)
         db = get_db()
         filtro = _filtro_visibles(db, user)
         # Obras que están en preparación (tienen checklist)
@@ -168,9 +171,12 @@ def init_app(app, h):
             "usuario": {
                 "nombre": _usuario_txt(user),
                 "admin": h.is_admin(user),
-                "puede_crear_obras": h.puede("crear_obras", user),
-                "puede_ejecutar": h.puede("editar_obra", user),
-                "puede_eliminar_obras": h.puede("eliminar_obra", user),
+                "puede_editar": _p("prep_editar", user),
+                "puede_equipos": _p("prep_equipos", user),
+                "puede_obras": _p("prep_obras", user),
+                "puede_crear_obras": _p("prep_obras", user) and h.puede("crear_obras", user),
+                "puede_ejecutar": _p("prep_ejecutar", user),
+                "puede_eliminar_obras": _p("prep_obras", user) and h.puede("eliminar_obra", user),
             },
             "urls": {
                 "avance": url_for("cosesa_dashboard"),
@@ -186,8 +192,8 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_guardar_obra(obra_id):
         user = h.get_current_user()
-        if not _puede_editar(user):
-            return _err("Sin permiso para la preparación de obra.", 403)
+        if not _p("prep_editar", user):
+            return _err("No tenés permiso para editar la preparación de obra.", 403)
         body = request.get_json(silent=True) or {}
         db = get_db()
         obra = db.execute("SELECT * FROM obras WHERE id = ?", (obra_id,)).fetchone()
@@ -241,8 +247,8 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_crear_obra():
         user = h.get_current_user()
-        if not _puede_editar(user):
-            return _err("Sin permiso para la preparación de obra.", 403)
+        if not _p("prep_obras", user):
+            return _err("No tenés permiso para sumar obras a preparación.", 403)
         body = request.get_json(silent=True) or {}
         db = get_db()
         vincular = body.get("vincular_obra_id")
@@ -292,8 +298,8 @@ def init_app(app, h):
         entera si se creó para preparación (planificada, sin tareas de avance)
         y el usuario puede eliminar obras; si no, la obra sigue en Avance."""
         user = h.get_current_user()
-        if not _puede_editar(user):
-            return _err("Sin permiso para la preparación de obra.", 403)
+        if not _p("prep_obras", user):
+            return _err("No tenés permiso para quitar obras de preparación.", 403)
         db = get_db()
         obra = db.execute(
             "SELECT o.*, (SELECT COUNT(*) FROM items i WHERE i.obra_id = o.id) AS n_items FROM obras o WHERE o.id = ?",
@@ -322,7 +328,7 @@ def init_app(app, h):
         """Pasa la preparación (checklist, equipos y personal) de esta obra a una
         obra que ya existe en Avance de obras y elimina la obra duplicada."""
         user = h.get_current_user()
-        if not (_puede_editar(user) and h.puede("editar_obra", user)):
+        if not _p("prep_ejecutar", user):
             return _err("No tenés permiso para vincular obras.", 403)
         body = request.get_json(silent=True) or {}
         try:
@@ -371,7 +377,7 @@ def init_app(app, h):
     @h.cosesa_required
     def preparacion_pasar_a_ejecucion(obra_id):
         user = h.get_current_user()
-        if not h.puede("editar_obra", user):
+        if not _p("prep_ejecutar", user):
             return _err("No tenés permiso para pasar obras a ejecución.", 403)
         db = get_db()
         obra = db.execute("SELECT * FROM obras WHERE id = ?", (obra_id,)).fetchone()
@@ -391,8 +397,8 @@ def init_app(app, h):
     def preparacion_guardar_equipos():
         """Reemplaza el catálogo completo de equipos (agregar, renombrar, borrar)."""
         user = h.get_current_user()
-        if not _puede_editar(user):
-            return _err("Sin permiso para la preparación de obra.", 403)
+        if not _p("prep_equipos", user):
+            return _err("No tenés permiso para editar el catálogo de equipos.", 403)
         body = request.get_json(silent=True) or {}
         lista = body.get("equipos")
         if not isinstance(lista, list):

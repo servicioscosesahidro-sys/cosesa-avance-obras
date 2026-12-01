@@ -159,9 +159,9 @@ def estado_tareas(ids):
 def init_app(app, h):
     from flask import jsonify, request
 
-    def _usuario_ok():
+    def _usuario_ok(clave="ver_mantenimiento"):
         user = h.get_current_user()
-        return user if user and h.puede("modulo_mantenimiento", user) else None
+        return user if user and h.puede(clave, user) else None
 
     def _err(e, code=502):
         return jsonify({"ok": False, "error": str(e)}), code
@@ -181,7 +181,7 @@ def init_app(app, h):
     @app.route("/mantenimiento/api/tt/tareas", methods=["POST"])
     @h.cosesa_required
     def mantenimiento_tt_crear():
-        user = _usuario_ok()
+        user = _usuario_ok("mant_tareas_taller")
         if not user:
             return _err("Sin permiso.", 403)
         try:

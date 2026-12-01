@@ -24,7 +24,7 @@
         {% elif row['obras'] %}{% for o in row['obras'] %}<span class="pill pill-en_curso" style="margin:2px 4px 2px 0;display:inline-block;">{{ o['nombre'] }}</span>{% endfor %}
         {% else %}<span class="subtitle">Ninguna</span>{% endif %}
       </td>
-      <td>{% if u['rol'] == 'cosesa_admin' %}<span class="subtitle">Todos</span>{% else %}<span class="subtitle">{{ row['n_permisos'] }} de {{ PERMISOS|length }}</span>{% endif %}</td>
+      <td>{% if u['rol'] == 'cosesa_admin' %}<span class="subtitle">Todos los módulos</span>{% else %}{% set rp = resumen_permisos(u) %}{% if rp %}{% for mod, modo in rp %}<div class="subtitle" style="white-space:nowrap;"><b>{{ mod }}:</b> {{ modo }}</div>{% endfor %}{% else %}<span class="subtitle">Sin acceso a módulos</span>{% endif %}{% endif %}</td>
       <td style="white-space:nowrap;">
         <a class="btn btn-sm btn-outline" href="{{ url_for('editar_usuario_cosesa', usuario_id=u['id']) }}">Editar</a>
         {% if u['id'] != current_user['id'] %}

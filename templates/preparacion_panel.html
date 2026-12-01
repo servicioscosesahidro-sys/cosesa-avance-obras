@@ -586,6 +586,12 @@
   #err-eq:empty{display:none;}
   body.readonly-mode button.eq-pill,body.readonly-mode .eq-card-edit,body.readonly-mode .eq-manage-btn{pointer-events:none;}
   body.readonly-mode .eq-card-edit,body.readonly-mode .eq-manage-btn{display:none;}
+  /* Solo ver: en el detalle de la obra no se puede tocar nada (los cambios no se guardarían) */
+  body.readonly-mode #view-detail input,body.readonly-mode #view-detail textarea,body.readonly-mode #view-detail select,
+  body.readonly-mode #view-detail [contenteditable]{pointer-events:none;}
+  body.readonly-mode #view-detail .btn-ejecutar:not(.ver),body.readonly-mode #vincularBtn{display:none;}
+  body.sin-catalogo .eq-manage-btn{display:none;}
+  body.sin-obras .icon-btn.delete-obra{display:none;}
 
   /* ---------- Recursos ---------- */
   .resources-card{
@@ -875,6 +881,10 @@ async function initPersistence(){
   }
   currentUser = SERVER.usuario;
   setSaveBadge("saved", "Guardado");
+  // Permisos del usuario: qué puede editar en Preparación
+  if(!currentUser.puede_equipos) document.body.classList.add("sin-catalogo");
+  if(!currentUser.puede_obras){ document.body.classList.add("sin-obras"); document.getElementById("newObraBtn").style.display = "none"; }
+  if(!currentUser.puede_editar) modoLectura();
   if(SERVER.urls.avance) document.getElementById("navAvance").href = SERVER.urls.avance;
   if(SERVER.urls.importar){
     const a = document.getElementById("navImport");
@@ -995,7 +1005,7 @@ function modoLectura(msg){
 }
 
 function lockEditing(){
-  document.getElementById("newObraBtn").style.display = "none";
+  if(!(currentUser && currentUser.puede_obras)) document.getElementById("newObraBtn").style.display = "none";
   document.body.classList.add("readonly-mode");
 }
 
