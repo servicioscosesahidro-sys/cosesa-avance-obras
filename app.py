@@ -1162,8 +1162,12 @@ def fecha_corte_obra(db, items):
                 fechas.append(d)
     ids = [it["id"] for it in items]
     marcas = ",".join("?" * len(ids))
-    for sql in (f"SELECT MAX(fecha) FROM avance_log WHERE item_id IN ({marcas})",
-                f"SELECT MAX(fecha_fin) FROM demoras WHERE item_id IN ({marcas})"):
+    # El último registro de avance solo cuenta si ninguna tarea tiene fechas reales:
+    # el avance a veces se carga días después de terminar el trabajo.
+    consultas = [f"SELECT MAX(fecha_fin) FROM demoras WHERE item_id IN ({marcas})"]
+    if not fechas:
+        consultas.append(f"SELECT MAX(fecha) FROM avance_log WHERE item_id IN ({marcas})")
+    for sql in consultas:
         d = _parse_fecha_grafico(db.execute(sql, ids).fetchone()[0])
         if d:
             fechas.append(d)

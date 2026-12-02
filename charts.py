@@ -621,6 +621,32 @@ def _actual_pct_series(item_avances, day):
     return val
 
 
+def _real_pct(d, day, hoy, turnos="ambos"):
+    """Avance real de una tarea en `day` según sus fechas REALES de ejecución
+    (inicio real -> fin real, o -> hoy si sigue en curso), repartido en las horas
+    de trabajo de la obra. Así la curva coincide con las barras reales del
+    cronograma, aunque el avance se haya cargado días después.
+    Si la tarea tiene avance pero no tiene inicio real, se usa la bitácora."""
+    it = d["item"]
+    pct_final = float(it["avance_pct"] or 0)
+    ini = _parse(it["fecha_inicio"])
+    if not ini:
+        return _actual_pct_series(d["avances"], day)
+    if day <= ini:
+        return 0.0
+    fin = _parse(it["fecha_fin"]) if it["estado"] == "finalizado" else None
+    if it["estado"] == "finalizado" and not fin:
+        ult = [f for f in (_parse(a["fecha"]) for a in d["avances"]) if f]
+        fin = max(ult) if ult else hoy
+    fin = fin or hoy
+    if fin <= ini or day >= fin:
+        return pct_final
+    total = horas_habiles(ini, fin, turnos, d.get("pausas_int"))
+    if total > 0:
+        return pct_final * horas_habiles(ini, day, turnos, d.get("pausas_int")) / total
+    return pct_final * (day - ini).total_seconds() / (fin - ini).total_seconds()
+
+
 def curve_svg(items_con_avances, width=880, corte=None, turnos="ambos"):
     """items_con_avances: lista de dicts {item: row, avances: [rows...]}"""
     all_dates = []
@@ -630,10 +656,11 @@ def curve_svg(items_con_avances, width=880, corte=None, turnos="ambos"):
             dt = _parse(it[key])
             if dt:
                 all_dates.append(dt)
-        for a in d["avances"]:
-            dt = _parse(a["fecha"])
-            if dt:
-                all_dates.append(dt)
+        if not _parse(it["fecha_inicio"]):      # sin fechas reales se usa la bitácora
+            for a in d["avances"]:
+                dt = _parse(a["fecha"])
+                if dt:
+                    all_dates.append(dt)
     today = corte or datetime.now()
     all_dates.append(today)
     if not all_dates:
@@ -660,7 +687,7 @@ def curve_svg(items_con_avances, width=880, corte=None, turnos="ambos"):
             exp = _expected_pct(day, plan_ini, plan_fin, turnos, d.get("pausas_int"))
             if exp is not None:
                 exp_vals.append(exp)
-            act_vals.append(_actual_pct_series(d["avances"], day))
+            act_vals.append(_real_pct(d, day, today, turnos))
         expected_points.append(sum(exp_vals) / len(exp_vals) if exp_vals else None)
         actual_points.append(sum(act_vals) / len(act_vals) if act_vals else 0)
 
@@ -698,7 +725,7 @@ def curve_svg(items_con_avances, width=880, corte=None, turnos="ambos"):
     # línea real (sólida, azul)
     pts2 = [(x(i), y(v)) for i, v in enumerate(actual_points) if days[i] <= today]
     if not pts2 or pts2[-1][0] < xt(today) - 0.5:
-        pts2.append((xt(today), y(sum(_actual_pct_series(d["avances"], today) for d in items_con_avances) / max(1, len(items_con_avances)))))
+        pts2.append((xt(today), y(sum(_real_pct(d, today, today, turnos) for d in items_con_avances) / max(1, len(items_con_avances)))))
     path2 = " ".join(f"{px:.1f},{py:.1f}" for px, py in pts2)
     svg.append(f'<polyline points="{path2}" fill="none" stroke="#33456b" stroke-width="2.5"/>')
 
@@ -711,7 +738,7 @@ def curve_svg(items_con_avances, width=880, corte=None, turnos="ambos"):
         plan_ini_all = [v for v in (_parse(d["item"]["fecha_inicio"]) for d in items_con_avances) if v]
     obra_ini = min(plan_ini_all) if plan_ini_all else None
     obra_fin = max(plan_fin_all) if plan_fin_all else None
-    pct_hoy = (sum(_actual_pct_series(d["avances"], today) for d in items_con_avances)
+    pct_hoy = (sum(_real_pct(d, today, today, turnos) for d in items_con_avances)
                / len(items_con_avances)) if items_con_avances else 0
 
     def anchor(px):
