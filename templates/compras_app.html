@@ -151,10 +151,21 @@ const NOMBRES = {};
 const quien = () => ME.name || yo || "Sin nombre";
 /* Firma de aprobación: se guarda el id de la cuenta y se muestra su nombre actual */
 function aprobadorDe(o){
-  if(o.aprobacion){ const a = o.aprobacion; const n = a.nombre || NOMBRES[a.userId] || a.userId || "Usuario"; return { nombre: n, iniciales: siglasPara(n), fecha: a.fecha, legado:false }; }
+  if(o.aprobacion){ const a = o.aprobacion; const n = a.nombre || NOMBRES[a.userId] || a.userId || "Usuario"; return { nombre: n, iniciales: a.iniciales || siglasPara(n), fecha: a.fecha, registradoPor: a.registradoPor || "", legado:false }; }
   if(o.aprobo) return { nombre: o.aprobo.nombre, iniciales: o.aprobo.iniciales, fecha: "", legado:true };
   return null;
 }
+/* Quién aprueba: el usuario logueado o una persona de la lista "Quién aprueba" (por ejemplo,
+   cuando la aprobación se dio de palabra y la registra otro). */
+const siglasAprobador = a => String(a.iniciales || inicialesNombre(a.nombre)).toUpperCase();
+function selectorAprobador(verbo){
+  verbo = verbo || "Aprueba";
+  const lista = S.m.aprobadores || [], mio = lista.find(a => norm(a.nombre) === norm(quien()));
+  return '<label class="f">'+verbo+'</label><select id="mAprob"><option value="">'+esc(quien())+' ('+esc(siglasPara(quien()))+') — yo</option>'+
+    lista.filter(a => a !== mio).map(a => '<option value="'+esc(a.id)+'">'+esc(a.nombre)+' ('+esc(siglasAprobador(a))+')</option>').join("")+'</select>'+
+    '<p class="hint" style="margin-top:4px">Si aprueba otra persona (por ejemplo, de palabra), elegila de la lista: en la OC figura ella y queda registrado que lo cargaste vos. La lista se arma en Configuración → Quién aprueba.</p>';
+}
+const aprobadorElegido = m => { const v = m.querySelector("#mAprob") ? m.querySelector("#mAprob").value : ""; return v ? S.m.aprobadores.find(a => a.id === v) : null; };
 /* Siglas de una persona: las de su ficha de comprador si la tiene (CG, JS…), si no sus iniciales */
 function siglasPara(n){ const c = (S.m.compradores||[]).find(x => norm(x.nombre) === norm(n)); return c ? siglasComprador(c) : inicialesNombre(n); }
 function inicialesNombre(n){ return String(n||"").trim().split(/\s+/).filter(Boolean).map(w => w[0]).join("").toUpperCase().slice(0,4); }
@@ -182,7 +193,9 @@ const MAESTROS = {
   compradores: { titulo:"Compradores", campos:[["nombre","Nombre"],["siglas","Siglas (CG, JS…)"],["email","Email"]],
     sin:{nombre:["nombre","comprador","apellido y nombre","nombre y apellido"],siglas:["siglas","sigla","iniciales"],email:["email","mail","correo","e-mail"]},
     clave:"nombre", req:"nombre" },
-  aprobadores: { titulo:"Aprobadores", campos:[["nombre","Nombre"],["iniciales","Iniciales"]], clave:"nombre", req:"nombre" },
+  aprobadores: { titulo:"Quién aprueba", campos:[["nombre","Nombre"],["iniciales","Siglas (GV, CG…)"]],
+    sin:{nombre:["nombre","aprobador","apellido y nombre","nombre y apellido"],iniciales:["siglas","iniciales","sigla"]},
+    clave:"nombre", req:"nombre" },
   formasPago: { titulo:"Formas de pago", campos:[["nombre","Nombre"],["detalle","Detalle"]],
     sin:{nombre:["nombre","forma de pago","forma","condicion de pago"],detalle:["detalle","descripcion","observaciones","plazo"]},
     clave:"nombre", req:"nombre" }
@@ -621,12 +634,13 @@ function formSolicitud(id){
     g.disabled = true; await guardarDoc("solicitudes", obj); toast(s ? "Solicitud guardada" : "Solicitud "+obj.numero+" creada"); ir("solicitudes", {tipo:"solform", id: obj.id});
   };
   const decidir = (aprobar) => {
-    const m = modal('<h3>'+(aprobar?"Aprobar":"Rechazar")+' '+esc(s.numero)+'</h3><div class="banner info">'+(aprobar?"Aprueba":"Rechaza")+': <b>'+esc(quien())+'</b> ('+esc(siglasPara(quien()))+') · queda registrado con tu usuario de la plataforma.</div>'+
+    const m = modal('<h3>'+(aprobar?"Aprobar":"Rechazar")+' '+esc(s.numero)+'</h3>'+selectorAprobador(aprobar ? "Aprueba" : "Rechaza")+
       '<label class="f" style="margin-top:10px">'+(aprobar?"Comentario (opcional)":"Motivo del rechazo")+'</label><textarea id="mCom"></textarea>'+
       '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn '+(aprobar?"ok":"d")+'" id="mSi">'+(aprobar?"Aprobar":"Rechazar")+'</button></div>');
     m.querySelector("#mNo").onclick = cerrarModal;
     m.querySelector("#mSi").onclick = async () => {
-      const ap = { id: ME.id, nombre: quien(), iniciales: siglasPara(quien()) };
+      const elegido = aprobadorElegido(m);
+      const ap = elegido ? { id: elegido.id, nombre: elegido.nombre, iniciales: siglasAprobador(elegido) } : { id: "", nombre: quien(), iniciales: siglasPara(quien()) };
       const com = m.querySelector("#mCom").value.trim(); if(!aprobar && !com){ toast("Indicá el motivo del rechazo", true); return; }
       const d = leer(); if(!d) return;
       const obj = Object.assign(JSON.parse(JSON.stringify(s)), d, { estado: aprobar ? "aprobada" : "rechazada", decision: { aprobadorId: ap.id, nombre: ap.nombre, iniciales: iniciales(ap), fecha: ahora(), comentario: com, registro: quien() } });
@@ -862,7 +876,7 @@ function detalleOc(id, modo){
     '<div class="card"><div class="kv">'+
       '<div><span>Proveedor</span><b>'+esc(p.razon||"—")+'</b><br>'+esc([p.cuit, p.condIva].filter(Boolean).join(" · "))+'</div>'+
       '<div><span>Fecha de emisión</span>'+fFecha(o.fecha)+'</div>'+
-      '<div><span>Comprador</span>'+esc(nombreDe("compradores", o.compradorId))+'</div>'+
+      '<div><span>Comprador</span><span title="'+esc(nombreDe("compradores", o.compradorId))+'">'+esc(siglasDe(o.compradorId))+'</span></div>'+
       '<div><span>Aprobó</span>'+(aprobadorDe(o) ? esc(aprobadorDe(o).iniciales)+" · "+esc(aprobadorDe(o).nombre) : "Pendiente")+'</div>'+
       '<div><span>Centro de costos</span>'+esc(centrosTxtOc(o))+'</div>'+
       '<div><span>Depósito de entrega</span>'+esc(nombreDe("depositos", o.depositoId))+'</div>'+
@@ -900,14 +914,15 @@ function detalleOc(id, modo){
   if($("#aprobar")) $("#aprobar").onclick = () => {
     const nombre = quien();
     const m = modal('<h3>Aprobar '+esc(o.numero)+'</h3><p>Vas a aprobar esta orden de compra por <b>'+money(totalOc(o).total, o.moneda)+'</b> a <b>'+esc(provTxt(o.proveedorId))+'</b>.</p>'+
-      '<div class="banner info">Firma: <b>'+esc(nombre)+'</b> ('+esc(inicialesNombre(nombre))+') · '+esc(ahora())+'<br><span style="font-size:12.5px">'+'Queda registrada con tu usuario de la plataforma.'+'</span></div>'+
+      selectorAprobador()+
       '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn ok" id="mSi">Aprobar y firmar</button></div>');
     m.querySelector("#mNo").onclick = cerrarModal;
     m.querySelector("#mSi").onclick = async ev => {
       ev.target.disabled = true;
       const obj = JSON.parse(JSON.stringify(o));
-      obj.aprobacion = { userId: ME.id, nombre: ME.name, fecha: ahora() };
-      (obj.log = obj.log || []).push({ fecha: ahora(), por: nombre, accion: "Aprobó la OC" });
+      const ap = aprobadorElegido(m);
+      obj.aprobacion = ap ? { aprobadorId: ap.id, nombre: ap.nombre, iniciales: siglasAprobador(ap), registradoPor: nombre, fecha: ahora() } : { userId: ME.id, nombre: ME.name, fecha: ahora() };
+      (obj.log = obj.log || []).push({ fecha: ahora(), por: nombre, accion: ap ? "Registró la aprobación de "+ap.nombre : "Aprobó la OC" });
       if(ME.id && ME.name) NOMBRES[ME.id] = ME.name;
       try{ await guardarDoc("ordenes", obj); cerrarModal(); toast(o.numero+" aprobada"); render(); }
       catch(e){ ev.target.disabled = false; toast("No se pudo aprobar: "+(e.message||e.code), true); }
@@ -1298,7 +1313,7 @@ function vConfig(){
   $("#view").innerHTML = (adm ? '' : '<div class="banner info">Estos datos los cambia un administrador de Compras.</div>')+
     '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">'+
     bloque("depositos","Adónde se entrega lo comprado. Cada depósito se asocia a un centro de costos."+(adm && S.m.centros.length ? ' <button class="btn s" id="depXcc" style="margin-top:6px">Crear un depósito por cada centro de costos</button>' : ''))+bloque("compradores","Quién confecciona la OC. Las siglas (CG, JS…) salen en el listado de OC.")+bloque("formasPago","Se eligen dentro de cada OC.")+
-    '<div class="card"><h2>Quién aprueba</h2><p class="hint" style="margin:0">Aprueban solicitudes y órdenes de compra los usuarios de la plataforma con el permiso <b>"Aprobar o rechazar solicitudes de compra y aprobar (firmar) órdenes de compra"</b>. Se asigna en Usuarios de la plataforma. En la OC figura "Aprobó:" con sus siglas.</p></div></div>'+
+    bloque("aprobadores","Personas que aprueban solicitudes y OC. Quien tiene el permiso de aprobar puede registrar la aprobación a nombre de cualquiera de esta lista.")+'</div>'+
     '<div class="card"><h2>Numeración de órdenes de compra</h2><p class="hint">Formato OC + 7 dígitos. La próxima OC que se emita va a ser <b class="mono">'+esc(ocNum(S.cfg.proxNumero||1))+'</b>.</p>'+
       (adm ? '<div class="row"><input id="cfN" type="number" min="1" value="'+(S.cfg.proxNumero||1)+'" style="width:160px"><button class="btn" id="cfG">Guardar número</button></div>' : '')+'</div>';
   document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => editarMaestro(b.dataset.add, null));
@@ -1327,6 +1342,8 @@ function vConfig(){
 }
 
 /* ---------------- PDF ---------------- */
+const COSESA = { razon: "Compañía de Obras y Servicios S.A.", cuit: "30-61859500-1",
+  direccion: "Av. General Savio 6150, Complejo Industrial UCOMA 2, Córdoba Capital" };
 async function descargarPdf(o){
   if(!window.jspdf){ toast("No se pudo cargar el generador de PDF", true); return; }
   try{ await resolverNombres(); }catch(e){}
@@ -1337,13 +1354,16 @@ async function descargarPdf(o){
   doc.setFont("helvetica","bold"); doc.setFontSize(20); doc.setTextColor(29,42,74); doc.text("ORDEN DE COMPRA", M, 18);
   doc.setFontSize(14); doc.text(o.numero, M, 26);
   doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(80,90,105);
-  doc.text("COSESA Servicios Industriales", M, 32);
-  doc.text("Fecha de emisión: "+fFecha(o.fecha), M, 37);
+  doc.text("Fecha de emisión: "+fFecha(o.fecha), M+48, 26);
+  // Datos de COSESA
+  doc.setFontSize(8.5); doc.setTextColor(40,48,62); doc.setFont("helvetica","bold"); doc.text(COSESA.razon, M, 32.5);
+  doc.setFont("helvetica","normal"); doc.setTextColor(80,90,105);
+  doc.text("CUIT "+COSESA.cuit, M, 36.5); doc.text(COSESA.direccion, M, 40.5);
   const caja = (x, y, w, h, titulo, filas) => { doc.setDrawColor(210,216,226); doc.roundedRect(x,y,w,h,2,2); doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(120,130,145); doc.text(titulo.toUpperCase(), x+3, y+5);
     doc.setFontSize(9.5); let yy = y+10; filas.forEach(([k,v]) => { doc.setFont("helvetica","bold"); doc.setTextColor(40,48,62); doc.text(k, x+3, yy); doc.setFont("helvetica","normal"); doc.text(doc.splitTextToSize(String(v||"—"), w-34)[0], x+31, yy); yy += 5; }); };
-  caja(M, 42, 88, 42, "Proveedor", [["Razón social", p.razon],["CUIT", p.cuit],["Cond. IVA", p.condIva],["Dirección", [p.direccion,p.localidad].filter(Boolean).join(", ")],["Teléfono", p.telefono],["Email", p.email]]);
-  caja(M+92, 42, W-2*M-92, 42, "Datos de la compra", [["Comprador", nombreDe("compradores",o.compradorId)],["Centro costos", centrosTxtOc(o)],["Depósito", nombreDe("depositos",o.depositoId)],["Forma de pago", nombreDe("formasPago",o.formaPagoId)],["Entrega", (o.modoEntrega==="retiro"?"Retira COSESA":"Entrega en COSESA")+(o.entrega?" · "+fFecha(o.entrega):"")],["Moneda", o.moneda==="USD"?"Dólares (USD)":"Pesos (ARS)"]]);
-  doc.autoTable({ startY: 90, margin:{left:M,right:M}, head:[["Código","Descripción","Cant.","Unidad","Precio unit.","Subtotal"]],
+  caja(M, 44, 88, 42, "Proveedor", [["Razón social", p.razon],["CUIT", p.cuit],["Cond. IVA", p.condIva],["Dirección", [p.direccion,p.localidad].filter(Boolean).join(", ")],["Teléfono", p.telefono],["Email", p.email]]);
+  caja(M+92, 44, W-2*M-92, 42, "Datos de la compra", [["Comprador", siglasDe(o.compradorId)],["Centro costos", centrosTxtOc(o)],["Depósito", nombreDe("depositos",o.depositoId)],["Forma de pago", nombreDe("formasPago",o.formaPagoId)],["Entrega", (o.modoEntrega==="retiro"?"Retira COSESA":"Entrega en COSESA")+(o.entrega?" · "+fFecha(o.entrega):"")],["Moneda", o.moneda==="USD"?"Dólares (USD)":"Pesos (ARS)"]]);
+  doc.autoTable({ startY: 92, margin:{left:M,right:M}, head:[["Código","Descripción","Cant.","Unidad","Precio unit.","Subtotal"]],
     body:(o.items||[]).map(i => [i.codigo||"", i.descripcion + (i.obs ? "\nObs.: "+i.obs : "") + (abrevDeps(i) ? "\n"+abrevDeps(i) : ""), qty(i.cantidad), i.unidad, money(i.precio,o.moneda), money(i.cantidad*i.precio,o.moneda)]),
     styles:{fontSize:9, cellPadding:2.2}, headStyles:{fillColor:[29,42,74], textColor:255}, columnStyles:{2:{halign:"right"},4:{halign:"right"},5:{halign:"right"}}, alternateRowStyles:{fillColor:[246,248,251]} });
   let y = doc.lastAutoTable.finalY + 6;
@@ -1368,16 +1388,17 @@ async function descargarPdf(o){
   y = Math.max(y + 12, 250); if(y > ((o.modificaciones||[]).length ? 262 : 275)){ doc.addPage(); y = 40; }
   doc.setDrawColor(150,158,170); doc.setTextColor(40,48,62); doc.setFontSize(10);
   doc.line(M, y, M+70, y); doc.line(W-M-70, y, W-M, y);
-  doc.setFont("helvetica","bold"); doc.text("Comprador: "+nombreDe("compradores",o.compradorId), M, y+5);
+  doc.setFont("helvetica","bold"); doc.text("Comprador: "+siglasDe(o.compradorId), M, y+5);
   const apr = aprobadorDe(o);
   doc.text("Aprobó: "+(apr ? apr.iniciales : "pendiente"), W-M-70, y+5);
   doc.setFont("helvetica","normal"); doc.setFontSize(8.5); if(apr) doc.text(apr.nombre+(apr.fecha ? " · "+apr.fecha : ""), W-M-70, y+9.5);
+  if(apr && apr.registradoPor && norm(apr.registradoPor) !== norm(apr.nombre)){ doc.setFontSize(7.5); doc.setTextColor(120,130,145); doc.text("Registró la aprobación: "+siglasPara(apr.registradoPor), W-M-70, y+13.5); doc.setTextColor(40,48,62); }
   if((o.modificaciones||[]).length){
     const txt = doc.splitTextToSize("MODIFICADA: "+o.modificaciones.map(x => x.fecha+" por "+x.por+" — "+x.motivo).join(" | "), W-2*M);
     doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(178,106,0); doc.text(txt.slice(0,3), M, 284 - (Math.min(txt.length,3)-1)*3.6);
     doc.setFont("helvetica","normal");
   }
-  doc.setFontSize(8); doc.setTextColor(140,148,160); doc.text("Emitida por "+(o.emitidaPor||"—")+" el "+(o.emitida||""), M, 290);
+  doc.setFontSize(8); doc.setTextColor(140,148,160); doc.text("Emitida por "+(o.emitidaPor ? siglasPara(o.emitidaPor) : "—")+" el "+(o.emitida||""), M, 290);
   const blob = doc.output("blob"), nombre = o.numero+".pdf";
   const url = URL.createObjectURL(blob), a = document.createElement("a");
   a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();

@@ -203,6 +203,19 @@ def init_app(app, h):
             "urls": {"inicio": url_for("plataforma_inicio"), "logout": url_for("logout")},
         })
 
+    def _aprobador(db, aprobador_id):
+        """Persona de la lista "Quién aprueba" (Configuración de Compras), o None."""
+        if not aprobador_id:
+            return None
+        for r in db.execute("SELECT data FROM compras_docs WHERE col = 'maestros' AND id LIKE 'aprobadores-%' AND borrado = 0"):
+            try:
+                for it in json.loads(r["data"]).get("items") or []:
+                    if it.get("id") == aprobador_id:
+                        return it
+            except ValueError:
+                pass
+        return None
+
     def _leer(db, col, did):
         return db.execute("SELECT data, version, borrado FROM compras_docs WHERE col = ? AND id = ?", (col, did)).fetchone()
 
@@ -241,8 +254,14 @@ def init_app(app, h):
                         if not _aprueba(user):
                             db.rollback()
                             return _err("No tenés permiso para aprobar órdenes de compra.", 403)
-                        data["aprobacion"] = {"userId": user["username"], "nombre": _nombre(user),
-                                              "fecha": str(data["aprobacion"].get("fecha") or "")[:16]}
+                        ap = _aprobador(db, data["aprobacion"].get("aprobadorId"))
+                        fecha = str(data["aprobacion"].get("fecha") or "")[:16]
+                        if ap:   # aprueba otra persona de la lista; lo registra el usuario logueado
+                            data["aprobacion"] = {"aprobadorId": ap["id"], "nombre": ap.get("nombre") or "",
+                                                  "iniciales": (ap.get("iniciales") or "").upper(),
+                                                  "userId": user["username"], "registradoPor": _nombre(user), "fecha": fecha}
+                        else:
+                            data["aprobacion"] = {"userId": user["username"], "nombre": _nombre(user), "fecha": fecha}
                     elif viejo.get("aprobacion") and viejo["aprobacion"].get("userId") != user["username"] \
                             and not _aprueba(user) and not data.get("_quitarPorEdicion"):
                         db.rollback()
@@ -254,7 +273,12 @@ def init_app(app, h):
                     if not _aprueba(user):
                         db.rollback()
                         return _err("No tenés permiso para aprobar o rechazar solicitudes.", 403)
-                    data["decision"].update({"usuario": user["username"], "nombre": _nombre(user)})
+                    ap = _aprobador(db, data["decision"].get("aprobadorId"))
+                    if ap:
+                        data["decision"].update({"usuario": user["username"], "nombre": ap.get("nombre") or "",
+                                                 "iniciales": (ap.get("iniciales") or "").upper(), "registro": _nombre(user)})
+                    else:
+                        data["decision"].update({"usuario": user["username"], "nombre": _nombre(user), "registro": _nombre(user)})
             seq = _nuevo_seq(db)
             texto = json.dumps(data, ensure_ascii=False)
             if row:
