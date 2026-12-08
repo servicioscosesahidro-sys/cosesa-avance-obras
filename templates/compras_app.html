@@ -1513,8 +1513,7 @@ async function descargarPdf(o){
   doc.setFont("helvetica","bold"); doc.text("Comprador: "+siglasDe(o.compradorId), M, y+5);
   const apr = aprobadorDe(o);
   doc.text("Aprobó: "+(apr ? apr.iniciales : "pendiente"), W-M-70, y+5);
-  doc.setFont("helvetica","normal"); doc.setFontSize(8.5); if(apr) doc.text(apr.nombre+(apr.fecha ? " · "+apr.fecha : ""), W-M-70, y+9.5);
-  if(apr && apr.registradoPor && norm(apr.registradoPor) !== norm(apr.nombre)){ doc.setFontSize(7.5); doc.setTextColor(120,130,145); doc.text("Registró la aprobación: "+siglasPara(apr.registradoPor), W-M-70, y+13.5); doc.setTextColor(40,48,62); }
+  doc.setFont("helvetica","normal"); doc.setFontSize(8.5); if(apr && apr.fecha) doc.text(fFecha(apr.fecha), W-M-70, y+9.5);
   if((o.modificaciones||[]).length){
     const txt = doc.splitTextToSize("MODIFICADA: "+o.modificaciones.map(x => x.fecha+" por "+x.por+" — "+x.motivo).join(" | "), W-2*M);
     doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(178,106,0); doc.text(txt.slice(0,3), M, 284 - (Math.min(txt.length,3)-1)*3.6);
