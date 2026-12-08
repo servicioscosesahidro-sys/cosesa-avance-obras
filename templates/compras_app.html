@@ -296,7 +296,7 @@ $("#menuBtn").onclick = () => $("#side").classList.toggle("open");
 const VISTAS = {
   solicitudes: ["Solicitudes de compra", vSolicitudes], ordenes: ["Órdenes de compra", vOrdenes], deposito: ["Recepción de OC (depósito)", vDeposito],
   proveedores: ["Proveedores", () => vMaestro("proveedores")], articulos: ["Artículos", () => vMaestro("articulos")],
-  centros: ["Centros de costos", vCentros], config: ["Configuración", vConfig], ingresos: ["Ingresos por depósito", vIngresos], gastos: ["Centros de costos", () => { vista = "centros"; ccTab = "gastos"; vCentros(); }]
+  centros: ["Centros de costos", vCentros], config: ["Configuración", vConfig], depositos: ["Depósitos", vDepositos], ingresos: ["Ingresos por depósito", vIngresos], gastos: ["Centros de costos", () => { vista = "centros"; ccTab = "gastos"; vCentros(); }]
 };
 function render(forzar){
   if(!S.listo.oc && !modoLocal) return;
@@ -323,6 +323,24 @@ const depo = id => S.m.depositos.find(d => d.id === id);
 const depTxt = d => d ? (d.codigo ? d.codigo+" · " : "")+d.nombre : "—";
 const depCod = id => { if(!id) return "Sin dep."; const d = depo(id); return d ? (d.codigo || d.nombre) : "?"; };
 const depsOrdenados = () => S.m.depositos.slice().sort((a,b) => String(a.codigo||a.nombre).localeCompare(String(b.codigo||b.nombre), "es", {numeric:true}));
+/* Depósitos cerrados o unificados: no se pueden elegir para nuevas entregas */
+const depUsable = d => d && !d.cerrado && !d.unificadoEn;
+const depsActivos = () => depsOrdenados().filter(depUsable);
+/* Un depósito unificado cuenta su stock en el depósito destino */
+function depReal(id){ let d = depo(id), n = 0; while(d && d.unificadoEn && n++ < 10){ const x = depo(d.unificadoEn); if(!x) break; d = x; } return d ? d.id : id; }
+const estadoDep = d => d.unificadoEn ? "Unificado en "+depCod(d.unificadoEn) : (d.cerrado ? "Cerrado" : "Abierto");
+/* Lo que ingresó con remitos/facturas: { depósito real: { artículo: fila } } */
+function stockPorDeposito(){
+  const out = {};
+  S.oc.filter(o => o.estado !== "anulada").forEach(o => (o.recepciones||[]).forEach(r => {
+    const dist = r.dist || Object.fromEntries(Object.entries(r.cantidades||{}).map(([lid,v]) => [lid, {[o.depositoId]: v}]));
+    Object.entries(dist).forEach(([lid, deps]) => { const it = (o.items||[]).find(i => i.lid === lid); if(!it) return;
+      Object.entries(deps).forEach(([dep, v]) => { const dr = depReal(dep), k = it.articuloId || norm(it.descripcion);
+        const f = ((out[dr] = out[dr] || {})[k] = (out[dr]||{})[k] || { codigo: it.codigo, descripcion: it.descripcion, unidad: it.unidad, cant: 0, ocs: new Set(), ultima: "" });
+        f.cant += Number(v||0); f.ocs.add(o.numero); if((r.fecha||"") > f.ultima) f.ultima = r.fecha || ""; }); });
+  }));
+  return out;
+}
 /* Reparto de un ítem entre depósitos: [{depositoId, cantidad}]. Sin reparto = todo al depósito de la OC */
 const repartoDe = (it, o) => (it.dist && it.dist.length) ? it.dist : [{ depositoId: o.depositoId, cantidad: it.cantidad }];
 const origenesDe = l => !l || !l.origen ? [] : (Array.isArray(l.origen) ? l.origen : [l.origen]);
@@ -361,7 +379,7 @@ const siglasDe = id => siglasComprador(S.m.compradores.find(c => c.id === id)) |
 const nombreDe = (tipo, id) => { if(!id && tipo === "depositos") return "Sin depósito"; const x = S.m[tipo].find(y => y.id === id); return x ? (tipo === "depositos" ? depTxt(x) : (x.nombre || x.razon || x.descripcion)) : "—"; };
 const centroTxt = id => { const c = centro(id); return c ? (c.codigo ? c.codigo+" · " : "")+c.nombre : "—"; };
 const provTxt = id => { const p = prov(id); return p ? p.razon + (p.cuit ? " ("+p.cuit+")" : "") : "—"; };
-const opts = (tipo, sel, vacio) => (vacio!==false ? '<option value="">'+(vacio||"Elegí…")+'</option>' : '') + S.m[tipo].map(x => '<option value="'+esc(x.id)+'" '+(x.id===sel?"selected":"")+'>'+esc(tipo==="centros" ? (x.codigo?x.codigo+" · ":"")+x.nombre : tipo==="proveedores" ? x.razon+(x.cuit?" · "+x.cuit:"") : tipo==="aprobadores" ? x.nombre+" ("+(x.iniciales||"")+")" : tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : x.nombre)+'</option>').join("");
+const opts = (tipo, sel, vacio) => (vacio!==false ? '<option value="">'+(vacio||"Elegí…")+'</option>' : '') + S.m[tipo].filter(x => tipo !== "depositos" || depUsable(x) || x.id === sel).map(x => '<option value="'+esc(x.id)+'" '+(x.id===sel?"selected":"")+'>'+esc(tipo==="centros" ? (x.codigo?x.codigo+" · ":"")+x.nombre : tipo==="proveedores" ? x.razon+(x.cuit?" · "+x.cuit:"") : tipo==="aprobadores" ? x.nombre+" ("+(x.iniciales||"")+")" : tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : x.nombre)+'</option>').join("");
 const iniciales = a => a ? (a.iniciales || a.nombre.split(/\s+/).map(w=>w[0]).join("").toUpperCase()) : "";
 
 /* Selector con búsqueda (datalist) para listas largas */
@@ -546,7 +564,7 @@ function modalDist(tr){
   const val = id => { const d = dist.find(x => x.depositoId === id); return d ? d.cantidad : ""; };
   const m = modal('<h3>Repartir entre depósitos</h3><p><b>'+esc(desc)+'</b> · total a comprar: <b>'+qty(cant)+' '+esc(un)+'</b></p>'+
     '<p class="hint">El proveedor no ve este detalle: en la OC sale abreviado, por ejemplo "(Dep. 01; 02; 08)". Si no repartís, todo va al depósito de la OC. Si repartís entre varios, el gasto se imputa al centro de costos de cada depósito, en proporción a la cantidad.</p>'+
-    '<div class="scroll"><table><tbody>'+depsOrdenados().map(d => '<tr><td>'+esc(depTxt(d))+(d.centroId ? ' <span class="hint">· '+esc(ccCod(d.centroId))+'</span>' : ' <span class="hint">· sin centro</span>')+'</td><td style="width:140px"><input class="dq" data-d="'+esc(d.id)+'" inputmode="decimal" value="'+esc(val(d.id))+'" style="text-align:right"></td></tr>').join("")+'</tbody></table></div>'+
+    '<div class="scroll"><table><tbody>'+depsActivos().map(d => '<tr><td>'+esc(depTxt(d))+(d.centroId ? ' <span class="hint">· '+esc(ccCod(d.centroId))+'</span>' : ' <span class="hint">· sin centro</span>')+'</td><td style="width:140px"><input class="dq" data-d="'+esc(d.id)+'" inputmode="decimal" value="'+esc(val(d.id))+'" style="text-align:right"></td></tr>').join("")+'</tbody></table></div>'+
     '<div class="row sp" style="margin-top:10px"><span id="dSum" class="hint"></span><button class="btn s" id="dLimpiar">Sin reparto</button></div>'+
     '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Aplicar</button></div>');
   const suma = () => { let t = 0; m.querySelectorAll(".dq").forEach(i => t += numIn(i.value)); return t; };
@@ -962,7 +980,7 @@ function modalRemito(o, recib){
         return '<tr><td colspan="4" style="background:var(--muted);font-weight:700">'+esc(i.descripcion)+' <span class="hint">· pedido '+qty(i.cantidad)+' '+esc(i.unidad)+' · recibido '+qty(recib[i.lid]||0)+'</span></td></tr>'+
           deps.map(dep => { const plan = (repartoDe(i, o).find(d => d.depositoId === dep) || {}).cantidad || 0, ya = rd[dep] || 0, pend = Math.max(0, plan - ya);
             return '<tr><td style="padding-left:22px">'+esc(nombreDe("depositos", dep))+'</td><td class="n">'+qty(plan)+'</td><td class="n">'+qty(ya)+'</td><td><input class="rq" data-l="'+esc(i.lid)+'" data-d="'+esc(dep)+'" inputmode="decimal" value="'+pend+'" style="text-align:right"></td></tr>'; }).join("")+
-          '<tr><td style="padding-left:22px" colspan="3"><select class="rOtro" data-l="'+esc(i.lid)+'" style="max-width:280px;font-size:13px;padding:5px 8px"><option value="">+ Otro depósito…</option>'+depsOrdenados().filter(d => !deps.includes(d.id)).map(d => '<option value="'+esc(d.id)+'">'+esc(depTxt(d))+'</option>').join("")+'</select></td><td></td></tr>';
+          '<tr><td style="padding-left:22px" colspan="3"><select class="rOtro" data-l="'+esc(i.lid)+'" style="max-width:280px;font-size:13px;padding:5px 8px"><option value="">+ Otro depósito…</option>'+depsActivos().filter(d => !deps.includes(d.id)).map(d => '<option value="'+esc(d.id)+'">'+esc(depTxt(d))+'</option>').join("")+'</select></td><td></td></tr>';
       }).join("")+
     '</tbody></table></div><label class="f" style="margin-top:10px">Observaciones</label><textarea id="rObs"></textarea>'+
     '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Guardar</button></div>', true);
@@ -1030,7 +1048,7 @@ function vIngresos(){
   S.oc.filter(o => o.estado !== "anulada").forEach(o => (o.recepciones||[]).forEach(r => {
     const dist = r.dist || Object.fromEntries(Object.entries(r.cantidades||{}).map(([lid,v]) => [lid, {[o.depositoId]: v}]));
     Object.entries(dist).forEach(([lid, deps]) => { const it = (o.items||[]).find(i => i.lid === lid); if(!it) return;
-      Object.entries(deps).forEach(([dep, v]) => { const k = (it.articuloId || norm(it.descripcion))+"|"+dep;
+      Object.entries(deps).forEach(([dep0, v]) => { const dep = depReal(dep0), k = (it.articuloId || norm(it.descripcion))+"|"+dep;
         const f = filas[k] = filas[k] || { codigo: it.codigo, descripcion: it.descripcion, unidad: it.unidad, dep, cant: 0, ocs: new Set(), ultima: "" };
         f.cant += Number(v||0); f.ocs.add(o.numero); if((r.fecha||"") > f.ultima) f.ultima = r.fecha || ""; }); });
   }));
@@ -1038,7 +1056,7 @@ function vIngresos(){
   const lista = Object.values(filas).filter(f => (!ingDep || f.dep === ingDep) && (!q || norm(f.codigo+" "+f.descripcion).includes(q)))
     .sort((a,b) => String(depCod(a.dep)).localeCompare(String(depCod(b.dep)), "es", {numeric:true}) || a.descripcion.localeCompare(b.descripcion));
   $("#view").innerHTML = '<div class="banner info">Lo que entró a cada depósito con los remitos y facturas de las OC. Es la base que después va a manejar la app <b>Control de stock</b> (consumos, salidas y saldo).</div>'+
-    '<div class="row" style="margin-bottom:12px"><select id="iDep" style="max-width:280px"><option value="">Todos los depósitos</option>'+depsOrdenados().map(d => '<option value="'+esc(d.id)+'" '+(d.id===ingDep?"selected":"")+'>'+esc(depTxt(d))+'</option>').join("")+'</select>'+
+    '<div class="row" style="margin-bottom:12px"><select id="iDep" style="max-width:280px"><option value="">Todos los depósitos</option>'+depsOrdenados().filter(d => !d.unificadoEn).map(d => '<option value="'+esc(d.id)+'" '+(d.id===ingDep?"selected":"")+'>'+esc(depTxt(d))+'</option>').join("")+'</select>'+
     '<input id="iQ" placeholder="Buscar artículo" value="'+esc(ingQ)+'" style="max-width:300px"></div>'+
     '<div class="card scroll" style="padding:6px 10px">'+(lista.length ? '<table class="stack"><thead><tr><th>Depósito</th><th>Código</th><th>Artículo</th><th class="n">Ingresado</th><th>Unidad</th><th>OC</th><th>Último ingreso</th></tr></thead><tbody>'+
       lista.map(f => '<tr><td>'+esc(nombreDe("depositos", f.dep))+'</td><td>'+esc(f.codigo||"—")+'</td><td>'+esc(f.descripcion)+'</td><td class="n"><b>'+qty(f.cant)+'</b></td><td>'+esc(f.unidad)+'</td><td class="mono" style="font-size:12.5px">'+esc([...f.ocs].join(", "))+'</td><td>'+fFecha(f.ultima)+'</td></tr>').join("")+'</tbody></table>'
@@ -1173,7 +1191,9 @@ function enUso(tipo, id){
   const campo = { proveedores:"proveedorId", centros:"centroId", depositos:"depositoId", compradores:"compradorId", aprobadores:"aprobadorId", formasPago:"formaPagoId" }[tipo];
   if(tipo === "articulos") return S.oc.some(o => (o.items||[]).some(i => i.articuloId === id)) || S.sol.some(s => (s.items||[]).some(i => i.articuloId === id));
   if(tipo === "centros" && (S.m.depositos.some(d => d.centroId === id) || S.oc.some(o => (o.items||[]).some(i => i.centroId === id)))) return true;
-  if(tipo === "depositos" && S.oc.some(o => (o.items||[]).some(i => (i.dist||[]).some(d => d.depositoId === id)))) return true;
+  if(tipo === "depositos" && (S.oc.some(o => (o.items||[]).some(i => (i.dist||[]).some(d => d.depositoId === id))
+      || (o.recepciones||[]).some(r => Object.values(r.dist||{}).some(x => Object.prototype.hasOwnProperty.call(x, id))))
+    || S.m.depositos.some(d => d.unificadoEn === id))) return true;
   return campo ? (S.oc.some(o => o[campo] === id) || S.sol.some(s => s[campo] === id)) : false;
 }
 function borrarMaestro(tipo, id){
@@ -1312,7 +1332,9 @@ function vConfig(){
       (adm ? '<td style="text-align:right;white-space:nowrap"><button class="btn s" data-ced="'+tipo+'|'+esc(x.id)+'">Editar</button> <button class="btn s d" data-cdel="'+tipo+'|'+esc(x.id)+'">✕</button></td>' : '')+'</tr>').join("")+'</tbody></table>' : '<p class="hint">No hay cargados todavía.</p>')+'</div>'; };
   $("#view").innerHTML = (adm ? '' : '<div class="banner info">Estos datos los cambia un administrador de Compras.</div>')+
     '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">'+
-    bloque("depositos","Adónde se entrega lo comprado. Cada depósito se asocia a un centro de costos."+(adm && S.m.centros.length ? ' <button class="btn s" id="depXcc" style="margin-top:6px">Crear un depósito por cada centro de costos</button>' : ''))+bloque("compradores","Quién confecciona la OC. Las siglas (CG, JS…) salen en el listado de OC.")+bloque("formasPago","Se eligen dentro de cada OC.")+
+    '<div class="card"><h2>Depósitos</h2><p class="hint" style="margin:0 0 10px">Adónde se entrega lo comprado. Cada depósito se asocia a un centro de costos.</p>'+
+      '<div class="row" style="gap:14px;margin-bottom:10px"><span><b>'+S.m.depositos.filter(depUsable).length+'</b> abiertos</span><span class="hint">'+S.m.depositos.filter(d => !depUsable(d)).length+' cerrados o unificados</span></div>'+
+      '<button class="btn p" id="adminDep">Administrar depósitos</button></div>'+bloque("compradores","Quién confecciona la OC. Las siglas (CG, JS…) salen en el listado de OC.")+bloque("formasPago","Se eligen dentro de cada OC.")+
     bloque("aprobadores","Personas que aprueban solicitudes y OC. Quien tiene el permiso de aprobar puede registrar la aprobación a nombre de cualquiera de esta lista.")+'</div>'+
     '<div class="card"><h2>Numeración de órdenes de compra</h2><p class="hint">Formato OC + 7 dígitos. La próxima OC que se emita va a ser <b class="mono">'+esc(ocNum(S.cfg.proxNumero||1))+'</b>.</p>'+
       (adm ? '<div class="row"><input id="cfN" type="number" min="1" value="'+(S.cfg.proxNumero||1)+'" style="width:160px"><button class="btn" id="cfG">Guardar número</button></div>' : '')+'</div>';
@@ -1321,7 +1343,106 @@ function vConfig(){
   document.querySelectorAll("[data-cplant]").forEach(b => b.onclick = () => descargarPlantilla(b.dataset.cplant));
   document.querySelectorAll("[data-ced]").forEach(b => { const [t,i] = b.dataset.ced.split("|"); b.onclick = () => editarMaestro(t, i); });
   document.querySelectorAll("[data-cdel]").forEach(b => { const [t,i] = b.dataset.cdel.split("|"); b.onclick = () => borrarMaestro(t, i); });
-  if($("#depXcc")) $("#depXcc").onclick = () => {
+  $("#adminDep").onclick = () => { depSel.clear(); ir("depositos"); };
+  _vConfigFin();
+}
+/* ---------------- Administrar depósitos ---------------- */
+let depQ = "", depVerCerrados = false; const depSel = new Set();
+function vDepositos(){
+  const adm = PERM.admin, stock = stockPorDeposito();
+  if(sub && sub.tipo === "dep") return vDepositoDetalle(sub.id, stock);
+  const q = norm(depQ);
+  const lista = depsOrdenados().filter(d => (depVerCerrados || depUsable(d)) && (!q || norm(depTxt(d)+" "+(d.centroId ? centroTxt(d.centroId) : "")).includes(q)));
+  [...depSel].forEach(id => { if(!depo(id)) depSel.delete(id); });
+  const nSel = depSel.size;
+  $("#view").innerHTML =
+    '<div class="row sp" style="margin-bottom:12px;gap:8px;flex-wrap:wrap"><div class="row" style="gap:8px"><button class="btn" id="dVolver">← Configuración</button>'+
+      '<input id="dQ" placeholder="Buscar depósito o centro de costos" value="'+esc(depQ)+'" style="max-width:280px">'+
+      '<label class="row" style="gap:6px;font-size:13.5px"><input type="checkbox" id="dCerr" '+(depVerCerrados?"checked":"")+' style="width:auto"> Mostrar cerrados y unificados</label></div>'+
+      (adm ? '<div class="row" style="gap:6px"><button class="btn s" id="dPlant">⬇ Planilla</button><button class="btn s" id="dImp">Importar</button>'+(S.m.centros.length ? '<button class="btn s" id="depXcc">Uno por cada centro de costos</button>' : '')+'<button class="btn s p" id="dNew">+ Agregar</button></div>' : '')+'</div>'+
+    (adm ? '<div class="card row sp" id="dBar" style="padding:10px 14px;'+(nSel?'':'opacity:.55')+'"><span><b>'+nSel+'</b> seleccionado(s)</span><div class="row" style="gap:6px">'+
+      '<button class="btn s" data-dacc="cerrar" '+(nSel?'':'disabled')+'>Cerrar</button><button class="btn s" data-dacc="reabrir" '+(nSel?'':'disabled')+'>Reabrir</button>'+
+      '<button class="btn s" data-dacc="unificar" '+(nSel>1?'':'disabled')+' title="Elegí 2 o más">Unificar</button><button class="btn s d" data-dacc="eliminar" '+(nSel?'':'disabled')+'>Eliminar</button></div></div>' : '')+
+    '<div class="card scroll" style="padding:6px 10px">'+(lista.length ? '<table class="compacta"><thead><tr>'+(adm ? '<th style="width:30px"><input type="checkbox" id="dTodo" style="width:auto" '+(lista.length && lista.every(d => depSel.has(d.id))?"checked":"")+'></th>' : '')+
+      '<th>Código</th><th>Depósito</th><th>Centro de costos</th><th>Estado</th><th class="n">Artículos</th><th></th></tr></thead><tbody>'+
+      lista.map(d => { const n = Object.values(stock[d.id] || {}).filter(f => f.cant > 0).length;
+        return '<tr class="click '+(depSel.has(d.id)?"sel":"")+'" data-dver="'+esc(d.id)+'">'+(adm ? '<td><input type="checkbox" class="dChk" data-id="'+esc(d.id)+'" style="width:auto" '+(depSel.has(d.id)?"checked":"")+'></td>' : '')+
+          '<td class="mono"><b>'+esc(d.codigo||"—")+'</b></td><td>'+esc(d.nombre)+'</td><td>'+esc(d.centroId ? centroTxt(d.centroId) : "sin asignar")+'</td>'+
+          '<td><span class="pill '+(depUsable(d)?"aprobada":"gris")+'">'+esc(estadoDep(d))+'</span></td><td class="n">'+(n||"—")+'</td>'+
+          '<td style="white-space:nowrap;text-align:right"><button class="btn s" data-dver2="'+esc(d.id)+'">Ver artículos</button>'+(adm ? ' <button class="btn s" data-ded="'+esc(d.id)+'">Editar</button>' : '')+'</td></tr>'; }).join("")+'</tbody></table>'
+      : '<div class="empty">No hay depósitos'+(depQ ? " que coincidan" : "")+'.</div>')+'</div>'+
+    '<p class="hint">Cerrado: no se puede elegir para nuevas solicitudes, OC ni remitos, pero lo que ya ingresó se sigue viendo. Unificado: se cierra y lo que tenía pasa a contarse en el depósito destino.</p>';
+  $("#dVolver").onclick = () => ir("config");
+  $("#dQ").oninput = e => { depQ = e.target.value; const pos = e.target.selectionStart; render(true); const el = $("#dQ"); el.focus(); el.setSelectionRange(pos,pos); };
+  $("#dCerr").onchange = e => { depVerCerrados = e.target.checked; render(true); };
+  const ver = id => ir("depositos", { tipo:"dep", id });
+  document.querySelectorAll("[data-dver]").forEach(tr => tr.onclick = e => { if(e.target.closest("input,button")) return; ver(tr.dataset.dver); });
+  document.querySelectorAll("[data-dver2]").forEach(b => b.onclick = () => ver(b.dataset.dver2));
+  if(!adm) return;
+  document.querySelectorAll("[data-ded]").forEach(b => b.onclick = () => editarMaestro("depositos", b.dataset.ded, () => render(true)));
+  document.querySelectorAll(".dChk").forEach(c => c.onchange = () => { c.checked ? depSel.add(c.dataset.id) : depSel.delete(c.dataset.id); render(true); });
+  if($("#dTodo")) $("#dTodo").onchange = e => { lista.forEach(d => e.target.checked ? depSel.add(d.id) : depSel.delete(d.id)); render(true); };
+  $("#dNew").onclick = () => editarMaestro("depositos", null, () => render(true));
+  $("#dPlant").onclick = () => descargarPlantilla("depositos");
+  $("#dImp").onclick = () => importarExcel("depositos");
+  document.querySelectorAll("[data-dacc]").forEach(b => b.onclick = () => accionDepositos(b.dataset.dacc));
+  if($("#depXcc")) $("#depXcc").onclick = crearDepositosPorCentro;
+}
+function vDepositoDetalle(id, stock){
+  const d = depo(id); if(!d){ ir("depositos"); return; }
+  const adm = PERM.admin, alias = S.m.depositos.filter(x => x.unificadoEn === id);
+  const filas = Object.values(stock[id] || {}).filter(f => f.cant > 0).sort((a,b) => a.descripcion.localeCompare(b.descripcion));
+  $("#view").innerHTML = '<div class="row sp" style="margin-bottom:12px"><button class="btn" id="dVolver">← Depósitos</button>'+
+      (adm ? '<div class="row" style="gap:6px">'+(d.unificadoEn ? '<button class="btn s" id="dSeparar">Separar (deshacer unificación)</button>' : (d.cerrado ? '<button class="btn s" id="dReab">Reabrir</button>' : '<button class="btn s" id="dCerrar1">Cerrar depósito</button>'))+'<button class="btn s" id="dEd1">Editar</button></div>' : '')+'</div>'+
+    '<div class="card"><div class="row sp"><h2 style="margin:0">'+esc(depTxt(d))+'</h2><span class="pill '+(depUsable(d)?"aprobada":"gris")+'">'+esc(estadoDep(d))+'</span></div>'+
+      '<div class="kv" style="margin-top:10px"><div><span>Centro de costos</span>'+esc(d.centroId ? centroTxt(d.centroId) : "sin asignar")+'</div><div><span>Dirección</span>'+esc(d.direccion||"—")+'</div>'+
+      (alias.length ? '<div><span>Unificados acá</span>'+esc(alias.map(depTxt).join(", "))+'</div>' : '')+(d.cerrado && d.cerradoFecha ? '<div><span>Cerrado</span>'+esc(d.cerradoFecha+" · "+(d.cerradoPor||""))+'</div>' : '')+'</div></div>'+
+    (d.unificadoEn ? '<div class="banner info">Este depósito está unificado en <b>'+esc(depTxt(depo(d.unificadoEn)))+'</b>: sus artículos se ven allá. <a href="#" id="dIrDestino">Ir al depósito destino</a></div>' :
+    '<div class="card scroll" style="padding:6px 10px"><h2 style="margin:6px 0 8px">Artículos ingresados</h2>'+(filas.length ? '<table class="compacta"><thead><tr><th>Código</th><th>Artículo</th><th class="n">Ingresado</th><th>Unidad</th><th>OC</th><th>Último ingreso</th></tr></thead><tbody>'+
+      filas.map(f => '<tr><td class="mono">'+esc(f.codigo||"—")+'</td><td>'+esc(f.descripcion)+'</td><td class="n"><b>'+qty(f.cant)+'</b></td><td>'+esc(f.unidad||"")+'</td><td class="mono" style="font-size:12.5px">'+esc([...f.ocs].join(", "))+'</td><td>'+fFecha(f.ultima)+'</td></tr>').join("")+'</tbody></table>'
+      : '<div class="empty">Todavía no ingresó nada a este depósito.</div>')+'</div>'+
+    '<p class="hint">Es lo que entró con los remitos y facturas de las OC. Los consumos y salidas se van a descontar cuando esté la app Control de stock.</p>');
+  $("#dVolver").onclick = () => ir("depositos");
+  if($("#dIrDestino")) $("#dIrDestino").onclick = e => { e.preventDefault(); ir("depositos", { tipo:"dep", id: d.unificadoEn }); };
+  if(!adm) return;
+  $("#dEd1").onclick = () => editarMaestro("depositos", id, () => render(true));
+  if($("#dCerrar1")) $("#dCerrar1").onclick = () => { depSel.clear(); depSel.add(id); accionDepositos("cerrar", true); };
+  if($("#dReab")) $("#dReab").onclick = () => { depSel.clear(); depSel.add(id); accionDepositos("reabrir", true); };
+  if($("#dSeparar")) $("#dSeparar").onclick = () => { depSel.clear(); depSel.add(id); accionDepositos("reabrir", true); };
+}
+function accionDepositos(acc, quedarse){
+  const sel = [...depSel].map(depo).filter(Boolean); if(!sel.length) return;
+  const lista = '<div style="max-height:220px;overflow:auto;margin:8px 0"><table><tbody>'+sel.map(d => '<tr><td class="mono">'+esc(d.codigo||"")+'</td><td>'+esc(d.nombre)+'</td><td class="hint">'+esc(estadoDep(d))+'</td></tr>').join("")+'</tbody></table></div>';
+  const fin = async (msg) => { try{ await guardarMaestro("depositos"); toast(msg); }catch(e){} cerrarModal(); depSel.clear(); render(true); };
+  if(acc === "cerrar" || acc === "reabrir"){
+    const cerrar = acc === "cerrar";
+    const m = modal('<h3>'+(cerrar ? "Cerrar" : "Reabrir")+' '+sel.length+' depósito(s)</h3>'+lista+
+      '<p>'+(cerrar ? 'No se van a poder elegir para nuevas solicitudes, OC ni remitos. Lo que ya ingresó se sigue viendo.' : 'Vuelven a estar disponibles. Si alguno estaba unificado, se separa y vuelve a mostrar sus propios artículos.')+'</p>'+
+      '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">'+(cerrar ? "Cerrar" : "Reabrir")+'</button></div>');
+    m.querySelector("#mNo").onclick = cerrarModal;
+    m.querySelector("#mSi").onclick = () => { sel.forEach(d => { if(cerrar){ d.cerrado = true; d.cerradoFecha = ahora(); d.cerradoPor = quien(); } else { delete d.cerrado; delete d.cerradoFecha; delete d.cerradoPor; delete d.unificadoEn; } });
+      fin(sel.length+" depósito(s) "+(cerrar ? "cerrados" : "reabiertos")); };
+  } else if(acc === "unificar"){
+    if(sel.length < 2){ toast("Elegí 2 o más depósitos para unificar", true); return; }
+    const m = modal('<h3>Unificar '+sel.length+' depósitos</h3><p>Elegí el depósito <b>destino</b>. Los demás se cierran y todo lo que ingresó a ellos pasa a contarse en el destino. Se puede deshacer con "Reabrir".</p>'+
+      sel.map((d, k) => '<label class="row" style="gap:8px;margin:6px 0"><input type="radio" name="dDest" value="'+esc(d.id)+'" '+(k===0?"checked":"")+' style="width:auto"> <b class="mono">'+esc(d.codigo||"")+'</b> '+esc(d.nombre)+'</label>').join("")+
+      '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Unificar</button></div>');
+    m.querySelector("#mNo").onclick = cerrarModal;
+    m.querySelector("#mSi").onclick = () => { const dest = m.querySelector("input[name=dDest]:checked").value, dd = depo(dest);
+      delete dd.cerrado; delete dd.unificadoEn;
+      S.m.depositos.forEach(x => { if(x.unificadoEn && sel.some(s2 => s2.id === x.unificadoEn) && x.id !== dest) x.unificadoEn = dest; });
+      sel.forEach(d => { if(d.id !== dest){ d.unificadoEn = dest; d.cerrado = true; d.cerradoFecha = ahora(); d.cerradoPor = quien(); } });
+      fin((sel.length-1)+" depósito(s) unificados en "+depTxt(dd)); };
+  } else if(acc === "eliminar"){
+    const usados = sel.filter(d => enUso("depositos", d.id)), libres = sel.filter(d => !enUso("depositos", d.id));
+    const m = modal('<h3>Eliminar depósitos</h3>'+(libres.length ? '<p>Se van a eliminar '+libres.length+' depósito(s):</p><div style="max-height:180px;overflow:auto"><table><tbody>'+libres.map(d => '<tr><td class="mono">'+esc(d.codigo||"")+'</td><td>'+esc(d.nombre)+'</td></tr>').join("")+'</tbody></table></div>' : '')+
+      (usados.length ? '<div class="banner warn">'+usados.length+' no se pueden eliminar porque ya se usaron en solicitudes, OC o remitos ('+usados.map(d => esc(d.codigo||d.nombre)).join(", ")+'). Para dejar de usarlos, cerralos o unificalos.</div>' : '')+
+      '<div class="acts"><button class="btn" id="mNo">Cancelar</button>'+(libres.length ? '<button class="btn d" id="mSi">Eliminar '+libres.length+'</button>' : '')+'</div>');
+    m.querySelector("#mNo").onclick = cerrarModal;
+    if(libres.length) m.querySelector("#mSi").onclick = () => { const ids = new Set(libres.map(d => d.id)); S.m.depositos = S.m.depositos.filter(d => !ids.has(d.id)); fin(libres.length+" depósito(s) eliminados"); };
+  }
+}
+function crearDepositosPorCentro(){
     const faltan = S.m.centros.filter(c => !S.m.depositos.some(d => d.centroId === c.id));
     if(!faltan.length){ toast("Todos los centros de costos ya tienen un depósito"); return; }
     const m = modal('<h3>Crear depósitos</h3><p>Se va a crear un depósito para cada centro de costos que todavía no tiene uno ('+faltan.length+'). El código y el nombre salen del centro; después los podés editar.</p>'+
@@ -1335,7 +1456,8 @@ function vConfig(){
       try{ await guardarMaestro("depositos"); toast(faltan.length+" depósito(s) creados"); }catch(e){}
       cerrarModal(); render(true);
     };
-  };
+}
+function _vConfigFin(){
   if($("#cfG")) $("#cfG").onclick = async () => { const n = Math.max(1, Math.round(Number($("#cfN").value)||1));
     try{ const d = await api("POST", API+"/oc-numero/proximo", { prox: n }); S.cfg.proxNumero = d.prox_oc; toast("La próxima OC será "+ocNum(n)); render(); }
     catch(e){ toast(e.message, true); } };
