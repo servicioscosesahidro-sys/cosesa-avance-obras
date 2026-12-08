@@ -146,7 +146,7 @@ const qty = n => Number(n||0).toLocaleString("es-AR",{maximumFractionDigits:3});
 const ocNum = n => "OC" + String(n).padStart(7,"0");
 const norm = s => String(s||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
 let yo = "";
-let USER = null, ME = { id:null, name:"" };
+let USER = null, ME = { id:null, name:"" }, USUARIOS = [];
 const NOMBRES = {};
 const quien = () => ME.name || yo || "Sin nombre";
 /* Firma de aprobación: se guarda el id de la cuenta y se muestra su nombre actual */
@@ -160,14 +160,14 @@ function aprobadorDe(o){
 const siglasAprobador = a => String(a.iniciales || inicialesNombre(a.nombre)).toUpperCase();
 function selectorAprobador(verbo){
   verbo = verbo || "Aprueba";
-  const lista = S.m.aprobadores || [], mio = lista.find(a => norm(a.nombre) === norm(quien()));
+  const lista = (S.m.aprobadores || []).filter(a => !a.inactivo), mio = lista.find(a => (a.usuario && a.usuario === ME.id) || norm(a.nombre) === norm(quien()));
   return '<label class="f">'+verbo+'</label><select id="mAprob"><option value="">'+esc(quien())+' ('+esc(siglasPara(quien()))+') — yo</option>'+
     lista.filter(a => a !== mio).map(a => '<option value="'+esc(a.id)+'">'+esc(a.nombre)+' ('+esc(siglasAprobador(a))+')</option>').join("")+'</select>'+
-    '<p class="hint" style="margin-top:4px">Si aprueba otra persona (por ejemplo, de palabra), elegila de la lista: en la OC figura ella y queda registrado que lo cargaste vos. La lista se arma en Configuración → Quién aprueba.</p>';
+    '<p class="hint" style="margin-top:4px">Si aprueba otra persona (por ejemplo, de palabra), elegila de la lista: en la OC figura ella y queda registrado que lo cargaste vos. La lista se arma en Configuración → Quién aprueba, tildando usuarios de la app.</p>';
 }
 const aprobadorElegido = m => { const v = m.querySelector("#mAprob") ? m.querySelector("#mAprob").value : ""; return v ? S.m.aprobadores.find(a => a.id === v) : null; };
 /* Siglas de una persona: las de su ficha de comprador si la tiene (CG, JS…), si no sus iniciales */
-function siglasPara(n){ const c = (S.m.compradores||[]).find(x => norm(x.nombre) === norm(n)); return c ? siglasComprador(c) : inicialesNombre(n); }
+function siglasPara(n){ const c = (S.m.compradores||[]).find(x => (n === quien() && x.usuario && x.usuario === ME.id) || norm(x.nombre) === norm(n)); return c ? siglasComprador(c) : inicialesNombre(n); }
 function inicialesNombre(n){ return String(n||"").trim().split(/\s+/).filter(Boolean).map(w => w[0]).join("").toUpperCase().slice(0,4); }
 async function resolverNombres(){ return; 
 }
@@ -246,7 +246,7 @@ async function sincronizar(){
     aplicarDocs(d.docs);
     SEQ = d.seq; S.cfg.proxNumero = d.prox_oc;
     ME = { id: d.usuario.username, name: d.usuario.nombre }; PERM = { aprobar: !!d.usuario.aprobar, admin: !!d.usuario.admin }; URLS = d.urls || {};
-    PERMISOS_C = d.usuario.permisos || []; aplicarPermisosBody();
+    PERMISOS_C = d.usuario.permisos || []; USUARIOS = d.usuarios || []; aplicarPermisosBody();
     const primera = !S.listo.oc; S.listo.m = S.listo.sol = S.listo.oc = true;
     if(primera) pintarUsuario();
     if(cambio) render();
@@ -421,7 +421,7 @@ const siglasDe = id => siglasComprador(S.m.compradores.find(c => c.id === id)) |
 const nombreDe = (tipo, id) => { if(!id && tipo === "depositos") return "Sin depósito"; const x = S.m[tipo].find(y => y.id === id); return x ? (tipo === "depositos" ? depTxt(x) : (x.nombre || x.razon || x.descripcion)) : "—"; };
 const centroTxt = id => { const c = centro(id); return c ? (c.codigo ? c.codigo+" · " : "")+c.nombre : "—"; };
 const provTxt = id => { const p = prov(id); return p ? p.razon + (p.cuit ? " ("+p.cuit+")" : "") : "—"; };
-const opts = (tipo, sel, vacio) => (vacio!==false ? '<option value="">'+(vacio||"Elegí…")+'</option>' : '') + S.m[tipo].filter(x => tipo !== "depositos" || depUsable(x) || x.id === sel).map(x => '<option value="'+esc(x.id)+'" '+(x.id===sel?"selected":"")+'>'+esc(tipo==="centros" ? (x.codigo?x.codigo+" · ":"")+x.nombre : tipo==="proveedores" ? x.razon+(x.cuit?" · "+x.cuit:"") : tipo==="aprobadores" ? x.nombre+" ("+(x.iniciales||"")+")" : tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : x.nombre)+'</option>').join("");
+const opts = (tipo, sel, vacio) => (vacio!==false ? '<option value="">'+(vacio||"Elegí…")+'</option>' : '') + S.m[tipo].filter(x => x.id === sel || (tipo === "depositos" ? depUsable(x) : !x.inactivo)).map(x => '<option value="'+esc(x.id)+'" '+(x.id===sel?"selected":"")+'>'+esc(tipo==="centros" ? (x.codigo?x.codigo+" · ":"")+x.nombre : tipo==="proveedores" ? x.razon+(x.cuit?" · "+x.cuit:"") : tipo==="aprobadores" ? x.nombre+" ("+(x.iniciales||"")+")" : tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : x.nombre)+'</option>').join("");
 const iniciales = a => a ? (a.iniciales || a.nombre.split(/\s+/).map(w=>w[0]).join("").toUpperCase()) : "";
 
 /* Selector con búsqueda (datalist) para listas largas */
@@ -811,7 +811,7 @@ function formOc(id, desdeSol, desdeItems){
   let base = o || (s ? { proveedorId: s.proveedorId, centroId: s.centroId, depositoId: s.depositoId, items: (s.items||[]).filter(i => !ocDeItem(s, i)).map(i => Object.assign({}, i, {precio:"", lid: uid("l"), origen:{solId:s.id, lid:i.lid}, dist:[]})), obs: s.obs ? "Solicitud "+s.numero+": "+s.obs : "", aprobadorId: s.decision && s.decision.aprobadorId, entrega: s.necesita } : {});
   let avisoMix = "";
   if(!o && !s && desdeItems && desdeItems.length) base = baseDesdeItems(desdeItems, m => avisoMix = m);
-  const compr = S.m.compradores.find(c => c.nombre === quien());
+  const compr = S.m.compradores.find(c => !c.inactivo && ((c.usuario && c.usuario === ME.id) || norm(c.nombre) === norm(quien())));
   $("#view").innerHTML = '<div data-editando="1"></div><div class="row" style="margin-bottom:12px;"><button class="btn s" id="volver">← '+(o?"Volver a la OC":"Órdenes de compra")+'</button><b>'+(o ? "Editar "+esc(o.numero) : "Nueva orden de compra")+'</b>'+(s ? ' <span class="pill aprobada">desde '+esc(s.numero)+'</span>' : '')+(desdeItems && desdeItems.length && !o ? ' <span class="pill aprobada">'+desdeItems.length+' artículo(s) de solicitudes</span>' : '')+'</div>'+
     (avisoMix ? '<div class="banner info">'+avisoMix+'</div>' : '')+
     '<div class="card"><div class="grid">'+
@@ -1298,7 +1298,10 @@ function enUso(tipo, id){
   return campo ? (S.oc.some(o => o[campo] === id) || S.sol.some(s => s[campo] === id)) : false;
 }
 function borrarMaestro(tipo, id){
-  if(enUso(tipo, id)){ toast("No se puede borrar: está usado en solicitudes u órdenes de compra", true); return; }
+  if(enUso(tipo, id)){
+    if(tipo === "compradores" || tipo === "aprobadores"){ const x = S.m[tipo].find(y => y.id === id); x.inactivo = true;
+      guardarMaestro(tipo).then(() => { toast("Se sacó de la lista. Sigue figurando en las órdenes que ya tiene"); render(); }); return; }
+    toast("No se puede borrar: está usado en solicitudes u órdenes de compra", true); return; }
   const x = S.m[tipo].find(y => y.id === id);
   const m = modal('<h3>Eliminar</h3><p>¿Eliminar <b>'+esc(x.razon||x.nombre||x.descripcion)+'</b>?</p><div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn d" id="mSi">Eliminar</button></div>');
   m.querySelector("#mNo").onclick = cerrarModal;
@@ -1306,11 +1309,17 @@ function borrarMaestro(tipo, id){
 }
 function editarMaestro(tipo, id, despues){
   const M = MAESTROS[tipo], x = id ? S.m[tipo].find(y => y.id === id) : {};
-  const m = modal('<h3>'+(id?"Editar":"Agregar")+' · '+esc(M.titulo)+'</h3><div class="grid">'+M.campos.map(([k,t]) => '<div><label class="f">'+esc(t)+(k===M.req?" *":"")+'</label>'+(k==="centroId" ? '<select data-k="centroId">'+opts("centros", x.centroId, "Sin centro de costos")+'</select><div class="hint" style="margin-top:3px">Lo que entra a este depósito repartido desde una OC se imputa a este centro.</div>' : '<input data-k="'+k+'" value="'+esc(x[k]??"")+'">')+'</div>').join("")+'</div>'+
+  const conUsuario = tipo === "compradores" || tipo === "aprobadores";
+  const m = modal('<h3>'+(id?"Editar":"Agregar")+' · '+esc(M.titulo)+'</h3>'+
+    (conUsuario ? '<div style="margin-bottom:10px"><label class="f">Usuario de la app</label><select id="mUsr"><option value="">— Sin usuario —</option>'+USUARIOS.map(u => '<option value="'+esc(u.username)+'" '+(u.username===x.usuario?"selected":"")+'>'+esc(u.nombre)+' ('+esc(u.username)+')</option>').join("")+'</select></div>' : '')+
+    '<div class="grid">'+M.campos.map(([k,t]) => '<div><label class="f">'+esc(t)+(k===M.req?" *":"")+'</label>'+(k==="centroId" ? '<select data-k="centroId">'+opts("centros", x.centroId, "Sin centro de costos")+'</select><div class="hint" style="margin-top:3px">Lo que entra a este depósito repartido desde una OC se imputa a este centro.</div>' : '<input data-k="'+k+'" value="'+esc(x[k]??"")+'">')+'</div>').join("")+'</div>'+
     '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Guardar</button></div>');
   m.querySelector("#mNo").onclick = cerrarModal;
+  if(m.querySelector("#mUsr")) m.querySelector("#mUsr").onchange = e => { const u = USUARIOS.find(z => z.username === e.target.value); if(u) m.querySelector('[data-k="nombre"]').value = u.nombre; };
   m.querySelector("#mSi").onclick = async () => {
     const d = {}; m.querySelectorAll("[data-k]").forEach(i => d[i.dataset.k] = i.value.trim());
+    if(m.querySelector("#mUsr")){ d.usuario = m.querySelector("#mUsr").value;
+      if(d.usuario && S.m[tipo].some(y => y.id !== id && !y.inactivo && y.usuario === d.usuario)){ toast("Ese usuario ya está en la lista", true); return; } }
     if(!d[M.req]){ toast("Completá "+M.campos.find(c=>c[0]===M.req)[1], true); return; }
     if(tipo === "aprobadores" && !d.iniciales) d.iniciales = d.nombre.split(/\s+/).map(w=>w[0]).join("").toUpperCase();
     if(tipo === "compradores"){
@@ -1427,19 +1436,22 @@ function parseCsv(txt){
 /* ---------------- Configuración ---------------- */
 function vConfig(){
   const adm = PERM.admin;
-  const bloque = (tipo, desc) => { const M = MAESTROS[tipo]; return '<div class="card"><div class="row sp"><div><h2>'+esc(M.titulo)+'</h2><p class="hint" style="margin:0">'+desc+'</p></div>'+(adm ? '<div class="row" style="gap:6px"><button class="btn s" data-cplant="'+tipo+'" title="Descargar planilla modelo">⬇ Planilla</button><button class="btn s" data-cimp="'+tipo+'">Importar</button><button class="btn s p" data-add="'+tipo+'">+ Agregar</button></div>' : '')+'</div>'+
-    (S.m[tipo].length ? '<table style="margin-top:8px"><tbody>'+(tipo==="depositos" ? depsOrdenados() : S.m[tipo]).map(x => '<tr><td><b>'+esc(tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : x.nombre)+'</b>'+
-      (tipo==="depositos" ? '<div class="hint">Centro de costos: '+esc(x.centroId ? centroTxt(x.centroId) : "sin asignar")+'</div>' : (x.detalle||x.direccion||x.email?'<div class="hint">'+esc(x.detalle||x.direccion||x.email)+'</div>':''))+'</td>'+
+  const bloque = (tipo, desc) => { const M = MAESTROS[tipo], deUsr = tipo === "compradores" || tipo === "aprobadores", lista = deUsr ? S.m[tipo].filter(x => !x.inactivo) : S.m[tipo];
+    return '<div class="card"><div class="row sp"><div><h2>'+esc(M.titulo)+'</h2><p class="hint" style="margin:0">'+desc+'</p></div>'+(adm ? (deUsr ? '<div class="row" style="gap:6px"><button class="btn s p" data-cusr="'+tipo+'">☑ Elegir usuarios</button></div>' : '<div class="row" style="gap:6px"><button class="btn s" data-cplant="'+tipo+'" title="Descargar planilla modelo">⬇ Planilla</button><button class="btn s" data-cimp="'+tipo+'">Importar</button><button class="btn s p" data-add="'+tipo+'">+ Agregar</button></div>') : '')+'</div>'+
+    (lista.length ? '<table style="margin-top:8px"><tbody>'+(tipo==="depositos" ? depsOrdenados() : lista).map(x => '<tr><td><b>'+esc(tipo==="depositos" ? depTxt(x) : tipo==="compradores" ? siglasComprador(x)+" · "+x.nombre : tipo==="aprobadores" ? siglasAprobador(x)+" · "+x.nombre : x.nombre)+'</b>'+
+      (deUsr && !x.usuario ? ' <span class="pill gris" title="Tocá Editar para vincularlo con un usuario">no es usuario de la app</span>' : '')+
+      (tipo==="depositos" ? '<div class="hint">Centro de costos: '+esc(x.centroId ? centroTxt(x.centroId) : "sin asignar")+'</div>' : (x.detalle||x.direccion||x.email||x.usuario?'<div class="hint">'+esc([x.usuario ? "Usuario: "+x.usuario : "", x.detalle||x.direccion||x.email].filter(Boolean).join(" · "))+'</div>':''))+'</td>'+
       (adm ? '<td style="text-align:right;white-space:nowrap"><button class="btn s" data-ced="'+tipo+'|'+esc(x.id)+'">Editar</button> <button class="btn s d" data-cdel="'+tipo+'|'+esc(x.id)+'">✕</button></td>' : '')+'</tr>').join("")+'</tbody></table>' : '<p class="hint">No hay cargados todavía.</p>')+'</div>'; };
   $("#view").innerHTML = (adm ? '' : '<div class="banner info">Estos datos los cambia un administrador de Compras.</div>')+
     '<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">'+
     '<div class="card"><h2>Depósitos</h2><p class="hint" style="margin:0 0 10px">Adónde se entrega lo comprado. Cada depósito se asocia a un centro de costos.</p>'+
       '<div class="row" style="gap:14px;margin-bottom:10px"><span><b>'+S.m.depositos.filter(depUsable).length+'</b> abiertos</span><span class="hint">'+S.m.depositos.filter(d => !depUsable(d)).length+' cerrados o unificados</span></div>'+
-      '<button class="btn p" id="adminDep">Administrar depósitos</button></div>'+bloque("compradores","Quién confecciona la OC. Las siglas (CG, JS…) salen en el listado de OC.")+bloque("formasPago","Se eligen dentro de cada OC.")+
-    bloque("aprobadores","Personas que aprueban solicitudes y OC. Quien tiene el permiso de aprobar puede registrar la aprobación a nombre de cualquiera de esta lista.")+'</div>'+
+      '<button class="btn p" id="adminDep">Administrar depósitos</button></div>'+bloque("compradores","Quién confecciona la OC. Se eligen de los usuarios de la app. Las siglas (CG, JS…) salen en el listado de OC.")+bloque("formasPago","Se eligen dentro de cada OC.")+
+    bloque("aprobadores","Quiénes autorizan solicitudes y OC. Se eligen de los usuarios de la app. Quien tiene el permiso de aprobar puede registrar la aprobación a nombre de cualquiera de esta lista.")+'</div>'+
     '<div class="card"><h2>Numeración de órdenes de compra</h2><p class="hint">Formato OC + 7 dígitos. La próxima OC que se emita va a ser <b class="mono">'+esc(ocNum(S.cfg.proxNumero||1))+'</b>.</p>'+
       (adm ? '<div class="row"><input id="cfN" type="number" min="1" value="'+(S.cfg.proxNumero||1)+'" style="width:160px"><button class="btn" id="cfG">Guardar número</button></div>' : '')+'</div>';
   document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => editarMaestro(b.dataset.add, null));
+  document.querySelectorAll("[data-cusr]").forEach(b => b.onclick = () => elegirUsuarios(b.dataset.cusr));
   document.querySelectorAll("[data-cimp]").forEach(b => b.onclick = () => importarExcel(b.dataset.cimp));
   document.querySelectorAll("[data-cplant]").forEach(b => b.onclick = () => descargarPlantilla(b.dataset.cplant));
   document.querySelectorAll("[data-ced]").forEach(b => { const [t,i] = b.dataset.ced.split("|"); b.onclick = () => editarMaestro(t, i); });
@@ -1557,6 +1569,37 @@ function crearDepositosPorCentro(){
       try{ await guardarMaestro("depositos"); toast(faltan.length+" depósito(s) creados"); }catch(e){}
       cerrarModal(); render(true);
     };
+}
+/* Compradores / Quién aprueba: se tildan de la lista de usuarios de la app */
+function elegirUsuarios(tipo){
+  const L = S.m[tipo], M = MAESTROS[tipo];
+  /* Ya está en la lista: vinculado al usuario, o cargado antes con el mismo nombre o con el apellido en el usuario (Julio Sanchez ↔ jsanchez) */
+  const apellido = n => { const p = norm(n).replace(/[^a-zñ ]/g," ").trim().split(/\s+/); return p.length > 1 && p[p.length-1].length > 2 ? p[p.length-1] : ""; };
+  const deUsr = u => L.find(x => x.usuario === u.username) || L.find(x => !x.usuario && norm(x.nombre) === norm(u.nombre))
+    || L.find(x => !x.usuario && apellido(x.nombre) && norm(u.username).includes(apellido(x.nombre)) && !USUARIOS.some(z => z !== u && norm(z.nombre) === norm(x.nombre)));
+  const m = modal('<h3>'+esc(M.titulo)+' · elegir usuarios</h3><p class="hint">Tildá los usuarios de la app que '+(tipo==="compradores" ? "confeccionan órdenes de compra" : "autorizan solicitudes y órdenes de compra")+'. Si destildás a alguien que ya figura en órdenes, sale de la lista pero las órdenes viejas lo siguen mostrando.</p>'+
+    '<div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px">'+
+    (USUARIOS.length ? USUARIOS.map(u => { const x = deUsr(u), on = x && !x.inactivo;
+      return '<label style="display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer"><input type="checkbox" style="width:18px;height:18px;flex:none;margin:0" data-u="'+esc(u.username)+'" '+(on?"checked":"")+'><span style="flex:1;min-width:0"><b>'+esc(u.nombre)+'</b> <span class="hint">'+esc(u.username)+'</span></span>'+
+        (tipo==="aprobadores" && !u.aprueba ? '<span class="pill gris" style="flex:none;white-space:nowrap" title="Puede figurar como aprobador, pero no puede aprobar desde su propio usuario">sin permiso de aprobar</span>' : '')+'</label>'; }).join("") : '<p class="hint" style="padding:12px">No hay usuarios COSESA cargados.</p>')+
+    '</div><div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Guardar</button></div>');
+  m.querySelector("#mNo").onclick = cerrarModal;
+  m.querySelector("#mSi").onclick = async () => {
+    m.querySelectorAll("[data-u]").forEach(cb => {
+      const u = USUARIOS.find(z => z.username === cb.dataset.u), x = deUsr(u);
+      if(cb.checked){
+        if(x){ x.usuario = u.username; if(!x.nombre) x.nombre = u.nombre; delete x.inactivo; }
+        else { const n = { id: uid(tipo.slice(0,2)), usuario: u.username, nombre: u.nombre };
+          if(tipo === "compradores") n.siglas = siglasAuto(u.nombre, n.id); else n.iniciales = inicialesNombre(u.nombre);
+          L.push(n); }
+      } else if(x && !x.inactivo){
+        if(enUso(tipo, x.id)) x.inactivo = true; else L.splice(L.indexOf(x), 1);
+      }
+    });
+    cerrarModal();
+    try{ await guardarMaestro(tipo); toast("Lista actualizada"); }catch(e){}
+    render();
+  };
 }
 function _vConfigFin(){
   if($("#cfG")) $("#cfG").onclick = async () => { const n = Math.max(1, Math.round(Number($("#cfN").value)||1));

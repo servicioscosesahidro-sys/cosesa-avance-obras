@@ -197,6 +197,9 @@ def init_app(app, h):
             rows = db.execute("SELECT col, id, data, version, seq, borrado FROM compras_docs WHERE seq > ?", (desde,)).fetchall()
         seq = int(_meta(db, "seq", "0"))
         prox = int(_meta(db, "prox_oc", str(PRIMER_NUMERO_OC)))
+        # Usuarios COSESA de la app: de acá se tildan los compradores y quién aprueba
+        usuarios = [{"username": u["username"], "nombre": _nombre(u), "aprueba": _aprueba(u)}
+                    for u in db.execute("SELECT * FROM usuarios WHERE rol IN ('cosesa','cosesa_admin') ORDER BY nombre")]
         db.close()
         docs = []
         for r in rows:
@@ -211,6 +214,7 @@ def init_app(app, h):
             "ok": True, "seq": seq, "completo": desde <= 0, "docs": docs, "prox_oc": prox,
             "usuario": {"nombre": _nombre(user), "username": user["username"],
                         "aprobar": _aprueba(user), "admin": _admin(user), "permisos": _permisos(user)},
+            "usuarios": usuarios,
             "urls": {"inicio": url_for("plataforma_inicio"), "logout": url_for("logout")},
         })
 
