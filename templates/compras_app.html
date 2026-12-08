@@ -316,6 +316,29 @@ function pintarBadges(){
   $("#bOc").textContent = ab || ""; $("#bDep").textContent = ab || "";
 }
 
+/* ---------------- Evaluación de proveedores (se hace al cargar el remito) ---------------- */
+const EVAL_PREGUNTAS = [
+  { k:"q1", peso:0.25, t:"Comunicación y atención", op:[[4,"Comunicación fluida y respuesta inmediata"],[3,"Buena comunicación"],[2,"Comunicación deficiente"],[1,"No responde o responde fuera de tiempo"]] },
+  { k:"q2", peso:0.45, t:"Cumplimiento de plazos de entrega", op:[[4,"Entrega antes de lo acordado en la OC"],[3,"Entrega con lo acordado en la OC"],[2,"Demora justificada / entrega parcial"],[1,"No cumple con la OC"]] },
+  { k:"q3", peso:0.30, t:"Calidad del producto / servicio", op:[[4,"Supera las expectativas"],[3,"Muy buena calidad"],[2,"Calidad aceptable, con observaciones"],[1,"Calidad inaceptable"]] }
+];
+function puntajeEval(e){ return Math.round((Number(e.q1)*0.25 + Number(e.q2)*0.45 + Number(e.q3)*0.3) * 100) / 100; }
+function estadoEval(p){ return p <= 2 ? "PROVEEDOR NO RECOMENDADO" : p >= 2.3 ? "PROVEEDOR APROBADO" : "PROVEEDOR EN OBSERVACIÓN"; }
+const claseEval = est => /APROBADO/.test(est) ? "aprobada" : /OBSERV/.test(est) ? "solicitada" : "rechazada";
+/* Situación de un proveedor según los remitos: crítico (última respuesta) y última encuesta */
+function evalProveedor(pid){
+  let ultResp = null, ultEnc = null;
+  S.oc.filter(o => o.proveedorId === pid && o.estado !== "anulada").forEach(o => (o.recepciones||[]).forEach(r => {
+    const e = r.evaluacion; if(!e) return;
+    const cuando = (r.fecha||"")+" "+(r.cargado||""), x = Object.assign({ oc: o.numero, remito: r.numero, fecha: r.fecha, cuando }, e);
+    if(!ultResp || cuando > ultResp.cuando) ultResp = x;
+    if(e.critico && e.puntaje != null && (!ultEnc || cuando > ultEnc.cuando)) ultEnc = x;
+  }));
+  return ultResp ? { critico: !!ultResp.critico, ultima: ultEnc } : null;
+}
+const ICONO_CRITICO = '<svg class="icrit" viewBox="0 0 24 24" width="18" height="18" aria-label="Proveedor crítico"><path d="M12 2.5 L22.5 21 H1.5 Z" fill="#f5c518" stroke="#111" stroke-width="1.2" stroke-linejoin="round"/><rect x="11" y="8.5" width="2" height="7" rx="1" fill="#111"/><circle cx="12" cy="18" r="1.2" fill="#111"/></svg>';
+function textoEval(ev){ return ev && ev.ultima ? ev.ultima.estado+" ("+String(ev.ultima.puntaje).replace(".",",")+" · "+fFecha(ev.ultima.fecha)+")" : "sin encuesta todavía"; }
+
 /* ---------------- Ayudas de maestros ---------------- */
 const prov = id => S.m.proveedores.find(p => p.id === id);
 const centro = id => S.m.centros.find(c => c.id === id);
@@ -691,8 +714,8 @@ function aplicarFiltrosCol(lista, f, modo){
     if(f.comp && siglasDe(o.compradorId) !== f.comp) return false;
     if(!has(provTxt(o.proveedorId)+" "+((prov(o.proveedorId)||{}).codigo||""), f.prov)) return false;
     if(!has(its.map(i => (i.codigo||"")+" "+i.descripcion+" "+(i.obs||"")).join(" "), f.cont)) return false;
-    if(modo === "dep"){ if(f.dep && !(o.depositoId === f.dep || its.some(i => (i.dist||[]).some(d => d.depositoId === f.dep)))) return false; }
-    else if(f.cc && !centrosDeOc(o).includes(f.cc)) return false;
+    if(modo === "dep" && f.dep && !(o.depositoId === f.dep || its.some(i => (i.dist||[]).some(d => d.depositoId === f.dep)))) return false;
+    if(f.cc && !centrosDeOc(o).some(id => { const c = centro(id) || {}; return norm(c.codigo) === norm(f.cc) || norm((c.codigo||"")+" "+(c.nombre||"")).includes(norm(f.cc)); })) return false;
     if(f.tmin && totalOc(o).total < numIn(f.tmin)) return false;
     if(f.tmax && totalOc(o).total > numIn(f.tmax)) return false;
     if(f.estado && o.estado !== f.estado) return false;
@@ -711,7 +734,7 @@ function filaFiltros(base, f, modo){
   const hay = Object.values(f).some(Boolean);
   return '<tr class="filtros">'+
     '<th>'+txt("num","N°")+'</th><th>'+sel("mes", meses, "Todas")+'</th><th>'+sel("comp", comps)+'</th><th>'+txt("prov","Proveedor")+'</th><th>'+txt("cont","Artículo")+'</th>'+
-    (modo==="dep" ? '<th>'+sel("dep", dps)+'</th>' : '<th>'+sel("cc", ccs)+'</th><th><div style="display:flex;gap:3px"><input class="fc" data-f="tmin" placeholder="mín" value="'+esc(f.tmin||"")+'" inputmode="decimal"><input class="fc" data-f="tmax" placeholder="máx" value="'+esc(f.tmax||"")+'" inputmode="decimal"></div></th>')+
+    (modo==="dep" ? '<th>'+sel("dep", dps)+'</th><th>'+txt("cc","N° o nombre")+'</th>' : '<th>'+txt("cc","N° o nombre")+'</th><th><div style="display:flex;gap:3px"><input class="fc" data-f="tmin" placeholder="mín" value="'+esc(f.tmin||"")+'" inputmode="decimal"><input class="fc" data-f="tmax" placeholder="máx" value="'+esc(f.tmax||"")+'" inputmode="decimal"></div></th>')+
     '<th>'+sel("estado", [["abierta","Abierta"],["cerrada","Cerrada"],["anulada","Anulada"]])+'</th><th>'+sel("aprob", [["si","Aprobadas"],["no","Pendientes"]])+(hay ? '<button class="btn s" id="fcLimpiar" title="Quitar filtros" style="margin-top:4px;min-height:26px;padding:2px 8px">✕ Limpiar</button>' : '')+'</th></tr>';
 }
 function wireFiltrosCol(modo){
@@ -731,13 +754,13 @@ function tablaOcs(lista, modo, conFiltros){
   if(!lista.length && !f) return '<div class="empty">No hay órdenes de compra con ese criterio.</div>';
   const corto = (t, n) => { t = String(t||""); return t.length > n ? t.slice(0, n-1)+"…" : t; };
   const estadoCorto = o => '<span class="pill '+o.estado+'">'+({abierta:"Abierta",cerrada:"Cerrada",anulada:"Anulada"}[o.estado]||o.estado)+'</span>'+((o.recepciones||[]).length && o.estado==="abierta" ? ' <span class="hint" title="Remitos / facturas cargados">'+o.recepciones.length+' rem.</span>' : '');
-  return '<table class="stack compacta"><thead><tr><th>N° OC</th><th>Fecha</th><th title="Comprador">Comp.</th><th>Proveedor</th><th>Contenido</th>'+(modo==="dep"?'<th>Depósito</th>':'<th>C. costos</th>')+(modo==="dep"?'':'<th class="n">Total</th>')+'<th>Estado</th><th title="Aprobó">Aprob.</th></tr>'+(f ? filaFiltros(base, f, modo) : '')+'</thead><tbody>'+
+  return '<table class="stack compacta"><thead><tr><th>N° OC</th><th>Fecha</th><th title="Comprador">Comp.</th><th>Proveedor</th><th>Contenido</th>'+(modo==="dep"?'<th>Depósito</th><th>C. costos</th>':'<th>C. costos</th>')+(modo==="dep"?'':'<th class="n">Total</th>')+'<th>Estado</th><th title="Aprobó">Aprob.</th></tr>'+(f ? filaFiltros(base, f, modo) : '')+'</thead><tbody>'+
     (!lista.length ? '<tr><td colspan="10" class="empty">Ninguna OC coincide con los filtros.</td></tr>' : '')+
     lista.map(o => { const p = prov(o.proveedorId) || {}, its = o.items || [], cont = its.map(i => i.descripcion).join(", "), apr = aprobadorDe(o), c = centro(o.centroId), d = depo(o.depositoId);
       const multi = its.some(i => i.dist && i.dist.length > 1);
       return '<tr class="click" data-oc="'+esc(o.id)+'"><td class="mono">'+esc(o.numero)+(o.ejemplo ? ' <span class="pill gris" title="Orden de ejemplo">ej.</span>' : '')+'</td><td>'+fFecha(o.fecha).replace(/\/(\d{2})(\d{2})$/, "/$2")+'</td><td class="mono" title="'+esc(nombreDe("compradores", o.compradorId))+'">'+esc(siglasDe(o.compradorId))+'</td>'+
         '<td title="'+esc(provTxt(o.proveedorId))+'">'+esc(corto(p.razon||"—", 26))+'</td><td title="'+esc(cont)+'">'+esc(corto(cont, 34))+(its.length>1?' <span class="hint">('+its.length+')</span>':'')+'</td>'+
-        (modo==="dep" ? '<td title="'+esc(nombreDe("depositos", o.depositoId))+'">'+esc(multi ? "Varios" : (d ? (d.codigo || d.nombre) : "—"))+'</td>' : (() => { const cs = centrosDeOc(o); return '<td title="'+esc(cs.map(centroTxt).join(" / "))+'">'+esc(cs.length > 1 ? cs.map(ccCod).join("; ") : (c ? (c.codigo || c.nombre) : "—"))+'</td>'; })())+
+        (modo==="dep" ? '<td title="'+esc(nombreDe("depositos", o.depositoId))+'">'+esc(multi ? "Varios" : (d ? (d.codigo || d.nombre) : "—"))+'</td>' : '')+((() => { const cs = centrosDeOc(o); return '<td title="'+esc(cs.map(centroTxt).join(" / "))+'">'+esc(cs.length > 1 ? cs.map(ccCod).join("; ") : (c ? (c.codigo || c.nombre) : "—"))+'</td>'; })())+
         (modo==="dep" ? '' : '<td class="n">'+money(totalOc(o).total, o.moneda)+'</td>')+
         '<td>'+estadoCorto(o)+'</td><td>'+(o.estado==="anulada" ? '—' : apr ? '<span style="color:var(--ok);font-weight:700" title="'+esc(apr.nombre)+'">✓ '+esc(apr.iniciales)+'</span>' : '<span class="hint">Pend.</span>')+'</td></tr>'; }).join("")+'</tbody></table>';
 }
@@ -745,11 +768,12 @@ function vOrdenes(){
   if(sub && sub.tipo === "ocform") return formOc(sub.id, sub.desdeSol, sub.desdeItems);
   if(sub && sub.tipo === "oc") return detalleOc(sub.id, "compras");
   const q = norm(buscaOc);
-  const lista = S.oc.filter(o => (filtroOc==="todas" || o.estado===filtroOc) && (!q || contenidoOc(o).includes(q))).sort(ordenOc);
-  const n = e => S.oc.filter(o => e==="todas" || o.estado===e).length;
+  const pasa = (o, e) => e === "todas" ? true : e === "paraAprobar" ? (o.estado === "abierta" && !aprobadorDe(o)) : e === "aprobadas" ? (o.estado !== "anulada" && !!aprobadorDe(o)) : o.estado === e;
+  const lista = S.oc.filter(o => pasa(o, filtroOc) && (!q || contenidoOc(o).includes(q))).sort(ordenOc);
+  const n = e => S.oc.filter(o => pasa(o, e)).length;
   const aprobadasSinOc = S.sol.filter(s => s.estado === "aprobada" && (s.items||[]).some(i => !ocDeItem(s, i)));
   $("#view").innerHTML = (aprobadasSinOc.length ? '<div class="banner info">Hay <b>'+aprobadasSinOc.length+'</b> solicitud(es) aprobada(s) con artículos esperando su orden de compra. <a href="#solicitudes" id="verAprob" style="color:inherit;font-weight:700">Ver</a></div>' : '')+
-    '<div class="row sp"><div class="tabs">'+[["abierta","Abiertas"],["cerrada","Cerradas"],["anulada","Anuladas"],["todas","Todas"]].map(([k,t]) => '<button class="tab '+(filtroOc===k?"on":"")+'" data-fo="'+k+'">'+t+' ('+n(k)+')</button>').join("")+'</div>'+
+    '<div class="row sp"><div class="tabs">'+[["paraAprobar","Para aprobar"],["aprobadas","Aprobadas"],["abierta","Abiertas"],["cerrada","Cerradas"],["anulada","Anuladas"],["todas","Todas"]].map(([k,t]) => '<button class="tab '+(filtroOc===k?"on":"")+'" data-fo="'+k+'">'+t+' ('+n(k)+')</button>').join("")+'</div>'+
     '<div class="row"><input id="bq" placeholder="Buscar por número, proveedor o artículo" value="'+esc(buscaOc)+'" style="width:300px"><button class="btn p" id="nOc">+ Nueva OC</button></div></div>'+
     '<div class="card scroll" style="padding:6px 10px;">'+tablaOcs(lista, "compras", true)+'</div>';
   if($("#verAprob")) $("#verAprob").onclick = e => { e.preventDefault(); solTab = "articulos"; ir("solicitudes"); };
@@ -770,7 +794,7 @@ function formOc(id, desdeSol, desdeItems){
   $("#view").innerHTML = '<div data-editando="1"></div><div class="row" style="margin-bottom:12px;"><button class="btn s" id="volver">← '+(o?"Volver a la OC":"Órdenes de compra")+'</button><b>'+(o ? "Editar "+esc(o.numero) : "Nueva orden de compra")+'</b>'+(s ? ' <span class="pill aprobada">desde '+esc(s.numero)+'</span>' : '')+(desdeItems && desdeItems.length && !o ? ' <span class="pill aprobada">'+desdeItems.length+' artículo(s) de solicitudes</span>' : '')+'</div>'+
     (avisoMix ? '<div class="banner info">'+avisoMix+'</div>' : '')+
     '<div class="card"><div class="grid">'+
-      '<div style="grid-column:span 2"><label class="f">Proveedor</label>'+buscador("proveedores", base.proveedorId, "oProv", "Razón social o CUIT")+'</div>'+
+      '<div style="grid-column:span 2"><label class="f">Proveedor <span id="oProvCrit"></span></label>'+buscador("proveedores", base.proveedorId, "oProv", "Razón social o CUIT")+'</div>'+
       '<div><label class="f">Comprador que confecciona la OC</label><select id="oComp">'+opts("compradores", base.compradorId || (compr&&compr.id))+'</select></div>'+
       '<div><label class="f">Fecha de emisión</label><input type="date" id="oFecha" value="'+esc(base.fecha || hoy())+'"></div>'+
       '<div><label class="f">Centro de costos de la OC</label>'+buscador("centros", base.centroId, "oCentro")+'</div>'+
@@ -793,6 +817,21 @@ function formOc(id, desdeSol, desdeItems){
   };
   wireLineas(true, recalc); $("#oIva").onchange = recalc; $("#oMon").onchange = recalc;
   $("#volver").onclick = () => o ? ir("ordenes", {tipo:"oc", id:o.id}) : (s ? ir("solicitudes", {tipo:"solform", id:s.id}) : (desdeItems ? (solTab = "articulos", ir("solicitudes")) : ir("ordenes")));
+  // Proveedor crítico: aviso al elegirlo y ícono al lado del nombre
+  let provAvisado = null;
+  const marcarCritico = (avisar) => {
+    const pid = leerBuscador("proveedores", "oProv"), ev = pid ? evalProveedor(pid) : null, box = $("#oProvCrit");
+    if(!box) return;
+    box.innerHTML = ev && ev.critico ? ICONO_CRITICO+' <span style="font-weight:700;color:#7a5b00">Proveedor crítico · '+esc(textoEval(ev))+'</span>' : '';
+    if(avisar && ev && ev.critico && provAvisado !== pid){
+      provAvisado = pid;
+      const mm = modal('<h3 class="row" style="gap:8px">'+ICONO_CRITICO.replace(/width="18" height="18"/, 'width="30" height="30"')+' Proveedor crítico</h3><p><b>'+esc(provTxt(pid))+'</b> está marcado como <b>proveedor crítico</b>.</p>'+
+        '<p>Última evaluación: '+(ev.ultima ? '<span class="pill '+claseEval(ev.ultima.estado)+'">'+esc(ev.ultima.estado)+'</span> · puntaje <b>'+String(ev.ultima.puntaje).replace(".",",")+'</b> · '+esc(fFecha(ev.ultima.fecha))+' (OC '+esc(ev.ultima.oc)+')' : 'todavía no tiene encuesta.')+'</p>'+
+        '<div class="acts"><button class="btn p" id="mOk">Aceptar</button></div>');
+      mm.querySelector("#mOk").onclick = cerrarModal;
+    }
+  };
+  if($("#oProv")){ $("#oProv").addEventListener("change", () => marcarCritico(true)); marcarCritico(false); }
   $("#oEmitir").onclick = async (ev) => {
     const proveedorId = leerBuscador("proveedores", "oProv"); if(!proveedorId){ toast("Elegí un proveedor de la lista", true); return; }
     const centroId = leerBuscador("centros", "oCentro"); if(!centroId){ toast("Elegí un centro de costos de la lista", true); return; }
@@ -879,6 +918,7 @@ function detalleOc(id, modo){
   $("#view").innerHTML = '<div class="row sp" style="margin-bottom:12px;"><div class="row"><button class="btn s" id="volver">← '+(modo==="dep"?"Recepción":"Órdenes de compra")+'</button><span class="mono" style="font-size:20px">'+esc(o.numero)+'</span>'+pillOc(o)+'</div>'+
     '<div class="row">'+
       '<button class="btn" id="pdf">Descargar PDF</button>'+
+      (o.estado !== "anulada" && modo !== "dep" ? '<button class="btn" id="enviar">✉ Enviar al proveedor</button>' : '')+
       (o.estado === "abierta" && modo !== "dep" && !aprobadorDe(o) && PERM.aprobar ? '<button class="btn g" id="aprobar">✓ Aprobar OC</button>' : '')+
       (o.estado === "abierta" && modo !== "dep" && o.aprobacion && (o.aprobacion.userId === ME.id || PERM.aprobar) ? '<button class="btn" id="desaprobar">Quitar aprobación</button>' : '')+
       (o.estado === "abierta" && modo !== "dep" ? '<button class="btn" id="editar">Editar</button><button class="btn d" id="anular">Anular</button>' : '')+
@@ -892,7 +932,7 @@ function detalleOc(id, modo){
     (o.estado === "cerrada" ? '<div class="banner ok">Cerrada el '+esc(o.cierre.fecha)+' por '+esc(o.cierre.por)+' con <b>'+(o.cierre.tipo==="factura"?"factura":"remito")+' N° '+esc(o.cierre.numero)+'</b>'+(o.cierre.obs?" · "+esc(o.cierre.obs):"")+(o.cierre.noRecibido && o.cierre.noRecibido.length ? '<br>Se cerró sin recibir (no se imputa a centros de costos): '+o.cierre.noRecibido.map(x => { const it = (o.items||[]).find(l => l.lid === x.lid) || {}; return esc(it.descripcion||"?")+' '+qty(x.cantidad)+' '+esc(it.unidad||""); }).join(", ") : '')+'</div>' : '')+
     (o.estado === "anulada" ? '<div class="banner bad">Anulada el '+esc(o.anulacion.fecha)+' por '+esc(o.anulacion.por)+' · '+esc(o.anulacion.motivo)+'</div>' : '')+
     '<div class="card"><div class="kv">'+
-      '<div><span>Proveedor</span><b>'+esc(p.razon||"—")+'</b><br>'+esc([p.cuit, p.condIva].filter(Boolean).join(" · "))+'</div>'+
+      '<div><span>Proveedor</span><b>'+esc(p.razon||"—")+'</b>'+(() => { const ev = evalProveedor(o.proveedorId); return ev && ev.critico ? ' <span title="Proveedor crítico · '+esc(textoEval(ev))+'">'+ICONO_CRITICO+'</span>' : ''; })()+'<br>'+esc([p.cuit, p.condIva, p.email].filter(Boolean).join(" · "))+'</div>'+
       '<div><span>Fecha de emisión</span>'+fFecha(o.fecha)+'</div>'+
       '<div><span>Comprador</span><span title="'+esc(nombreDe("compradores", o.compradorId))+'">'+esc(siglasDe(o.compradorId))+'</span></div>'+
       '<div><span>Aprobó</span>'+(aprobadorDe(o) ? esc(aprobadorDe(o).iniciales)+" · "+esc(aprobadorDe(o).nombre) : "Pendiente")+'</div>'+
@@ -913,10 +953,33 @@ function detalleOc(id, modo){
     (o.obs ? '<div class="card"><span class="hint">Observaciones</span><div style="white-space:pre-wrap">'+esc(o.obs)+'</div></div>' : '')+
     (o.notas ? '<div class="card"><span class="hint">Anotaciones</span><div style="white-space:pre-wrap">'+esc(o.notas)+'</div></div>' : '')+
     '<div class="card"><h2>Remitos y facturas recibidos</h2>'+((o.recepciones||[]).length ? '<table class="stack"><thead><tr><th>Tipo</th><th>Número</th><th>Fecha</th><th>Recibió</th><th>Observaciones</th></tr></thead><tbody>'+
-      o.recepciones.map(r => '<tr><td>'+(r.tipo==="factura"?"Factura":"Remito")+'</td><td class="mono">'+esc(r.numero)+'</td><td>'+fFecha(r.fecha)+'</td><td>'+esc(r.recibio)+'</td><td>'+esc(r.obs||"")+'</td></tr>').join("")+'</tbody></table>' : '<p class="hint">Todavía no se cargó ningún remito ni factura.</p>')+'</div>'+
+      o.recepciones.map(r => '<tr><td>'+(r.tipo==="factura"?"Factura":"Remito")+'</td><td class="mono">'+esc(r.numero)+'</td><td>'+fFecha(r.fecha)+'</td><td>'+esc(r.recibio)+'</td><td>'+esc(r.obs||"")+
+        (r.evaluacion && r.evaluacion.critico ? '<div><span class="pill '+claseEval(r.evaluacion.estado)+'">'+esc(r.evaluacion.estado)+' · '+String(r.evaluacion.puntaje).replace(".",",")+'</span></div>' : '')+'</td></tr>').join("")+'</tbody></table>' : '<p class="hint">Todavía no se cargó ningún remito ni factura.</p>')+'</div>'+
+    '<div class="card"><div class="row sp"><h2 style="margin:0">Documentos adjuntos</h2>'+(o.estado !== "anulada" && modo !== "dep" ? '<label class="btn s" id="adjBtn" style="cursor:pointer">+ Adjuntar PDF o imagen<input type="file" id="adjFile" accept=".pdf,.jpg,.jpeg,.png" style="display:none"></label>' : '')+'</div>'+
+      ((o.adjuntos||[]).length ? '<table style="margin-top:8px"><tbody>'+o.adjuntos.map(a => '<tr><td><a href="'+API+'/adjuntos/'+esc(a.id)+'" target="_blank">'+esc(a.nombre)+'</a> <span class="hint">· '+Math.max(1, Math.round((a.tam||0)/1024))+' KB · '+esc(a.por||"")+'</span></td>'+(o.estado !== "anulada" && modo !== "dep" ? '<td style="text-align:right"><button class="btn s d" data-adjdel="'+esc(a.id)+'">Quitar</button></td>' : '')+'</tr>').join("")+'</tbody></table><p class="hint" style="margin:6px 0 0">Se agregan al final del PDF de la OC.</p>'
+        : '<p class="hint" style="margin:8px 0 0">Sin adjuntos. Lo que adjuntes (PDF o imagen) sale al final del PDF de la OC.</p>')+
+      ((o.envios||[]).length ? '<p class="hint" style="margin:8px 0 0">Enviada: '+o.envios.map(e => esc(e.fecha)+' a '+esc(e.para)+' ('+esc(e.por)+')').join(" · ")+'</p>' : '')+'</div>'+
     '<details class="card"><summary style="cursor:pointer;font-weight:600">Historial</summary><ul>'+(o.log||[]).map(l => '<li>'+esc(l.fecha)+' · '+esc(l.por)+' · '+esc(l.accion)+'</li>').join("")+'</ul></details>';
   $("#volver").onclick = () => ir(modo==="dep" ? "deposito" : "ordenes");
   $("#pdf").onclick = () => descargarPdf(o);
+  if($("#enviar")) $("#enviar").onclick = () => enviarOc(o);
+  if($("#adjFile")) $("#adjFile").onchange = async e => {
+    const f = e.target.files[0]; if(!f) return;
+    if(f.size > 20*1024*1024){ toast("El archivo pesa más de 20 MB", true); return; }
+    const fd = new FormData(); fd.append("archivo", f); toast("Subiendo "+f.name+"…");
+    try{
+      const r = await fetch(API+"/adjuntos", { method:"POST", body: fd, credentials:"same-origin" }); const d = await r.json().catch(() => null);
+      if(!r.ok || !d || !d.ok) throw new Error((d && d.error) || "No se pudo subir");
+      const obj = JSON.parse(JSON.stringify(o)); (obj.adjuntos = obj.adjuntos || []).push(Object.assign({ fecha: ahora() }, d.adjunto));
+      (obj.log = obj.log || []).push({ fecha: ahora(), por: quien(), accion: "Adjuntó "+d.adjunto.nombre });
+      await guardarDoc("ordenes", obj); toast("Documento adjuntado");
+    }catch(err){ toast(err.message, true); }
+  };
+  document.querySelectorAll("[data-adjdel]").forEach(b => b.onclick = async () => {
+    const obj = JSON.parse(JSON.stringify(o)), a = (obj.adjuntos||[]).find(x => x.id === b.dataset.adjdel);
+    obj.adjuntos = (obj.adjuntos||[]).filter(x => x.id !== b.dataset.adjdel); (obj.log = obj.log || []).push({ fecha: ahora(), por: quien(), accion: "Quitó el adjunto "+(a ? a.nombre : "") });
+    try{ await guardarDoc("ordenes", obj); toast("Adjunto quitado"); }catch(e){}
+  });
   if($("#editar")) $("#editar").onclick = () => ir("ordenes", {tipo:"ocform", id:o.id});
   if($("#reabrir")) $("#reabrir").onclick = () => {
     const m = modal('<h3>Reabrir '+esc(o.numero)+'</h3><p>La OC está cerrada y no se puede editar. Si la reabrís, vuelve a quedar <b>abierta</b> para modificarla; al guardar los cambios te va a pedir el motivo, y en la OC queda la leyenda <b>"MODIFICADA"</b>. Después la cerrás de nuevo.</p>'+
@@ -983,7 +1046,17 @@ function modalRemito(o, recib){
           '<tr><td style="padding-left:22px" colspan="3"><select class="rOtro" data-l="'+esc(i.lid)+'" style="max-width:280px;font-size:13px;padding:5px 8px"><option value="">+ Otro depósito…</option>'+depsActivos().filter(d => !deps.includes(d.id)).map(d => '<option value="'+esc(d.id)+'">'+esc(depTxt(d))+'</option>').join("")+'</select></td><td></td></tr>';
       }).join("")+
     '</tbody></table></div><label class="f" style="margin-top:10px">Observaciones</label><textarea id="rObs"></textarea>'+
+    '<div class="card" style="margin:14px 0 0;padding:12px 14px;background:var(--muted)"><b>¿Es un proveedor crítico?</b> <span class="hint">· '+esc(provTxt(o.proveedorId))+'</span>'+
+      '<div class="radio" style="margin-top:6px"><label><input type="radio" name="rCrit" value="si"> Sí</label><label><input type="radio" name="rCrit" value="no"> No</label></div>'+
+      '<div id="rEnc" style="display:none;margin-top:10px">'+EVAL_PREGUNTAS.map((q, n) => '<div style="margin-top:8px"><b>'+(n+1)+') '+esc(q.t)+'</b>'+
+        q.op.map(([v,t]) => '<label class="row" style="gap:8px;margin:3px 0;font-weight:400"><input type="radio" name="r'+q.k+'" value="'+v+'" style="width:auto"> <b>'+v+'</b> · '+esc(t)+'</label>').join("")+'</div>').join("")+
+        '<div id="rRes" class="banner" style="margin-top:10px;display:none"></div></div></div>'+
     '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Guardar</button></div>', true);
+  const leerEnc = () => { const e = {}; EVAL_PREGUNTAS.forEach(q => { const x = m.querySelector('input[name=r'+q.k+']:checked'); e[q.k] = x ? Number(x.value) : null; }); return e; };
+  const pintarRes = () => { const e = leerEnc(), box = m.querySelector("#rRes"); if(EVAL_PREGUNTAS.some(q => !e[q.k])){ box.style.display = "none"; return; }
+    const p = puntajeEval(e), est = estadoEval(p); box.className = "banner "+(/APROBADO/.test(est)?"ok":/OBSERV/.test(est)?"warn":"bad"); box.style.display = "block"; box.innerHTML = "Resultado: <b>"+String(p).replace(".",",")+"</b> · <b>"+est+"</b>"; };
+  m.querySelectorAll("input[name=rCrit]").forEach(r => r.onchange = () => { m.querySelector("#rEnc").style.display = r.value === "si" && r.checked ? "block" : "none"; });
+  m.querySelectorAll("#rEnc input").forEach(r => r.onchange = pintarRes);
   m.querySelector("#mNo").onclick = cerrarModal;
   m.querySelectorAll(".rOtro").forEach(sel => sel.onchange = () => { if(!sel.value) return;
     const tr = sel.closest("tr"); tr.insertAdjacentHTML("beforebegin", '<tr><td style="padding-left:22px">'+esc(nombreDe("depositos", sel.value))+'</td><td class="n">—</td><td class="n">0</td><td><input class="rq" data-l="'+esc(sel.dataset.l)+'" data-d="'+esc(sel.value)+'" inputmode="decimal" value="" style="text-align:right"></td></tr>');
@@ -993,9 +1066,13 @@ function modalRemito(o, recib){
     const cantidades = {}, dist = {};
     m.querySelectorAll(".rq").forEach(i => { const v = numIn(i.value); if(v > 0){ cantidades[i.dataset.l] = (cantidades[i.dataset.l]||0) + v; (dist[i.dataset.l] = dist[i.dataset.l] || {})[i.dataset.d] = v; } });
     if(!Object.keys(cantidades).length){ toast("No cargaste ninguna cantidad recibida", true); return; }
-    const r = { id: uid("r"), tipo: m.querySelector("input[name=rt]:checked").value, numero, fecha: m.querySelector("#rFecha").value || hoy(), recibio: m.querySelector("#rRec").value.trim() || quien(), obs: m.querySelector("#rObs").value.trim(), cantidades, dist, cargado: ahora() };
+    const crit = m.querySelector("input[name=rCrit]:checked"); if(!crit){ toast("Respondé si es un proveedor crítico", true); return; }
+    let evaluacion = { critico: false };
+    if(crit.value === "si"){ const e = leerEnc(); if(EVAL_PREGUNTAS.some(q => !e[q.k])){ toast("Completá las 3 preguntas de la evaluación del proveedor", true); return; }
+      const p = puntajeEval(e); evaluacion = Object.assign({ critico: true }, e, { puntaje: p, estado: estadoEval(p), por: quien() }); }
+    const r = { id: uid("r"), tipo: m.querySelector("input[name=rt]:checked").value, numero, fecha: m.querySelector("#rFecha").value || hoy(), recibio: m.querySelector("#rRec").value.trim() || quien(), obs: m.querySelector("#rObs").value.trim(), cantidades, dist, cargado: ahora() , evaluacion, cargado: ahora() };
     const obj = JSON.parse(JSON.stringify(o)); (obj.recepciones = obj.recepciones || []).push(r); obj.log.push({fecha:ahora(),por:quien(),accion:"Cargó "+r.tipo+" N° "+numero});
-    await guardarDoc("ordenes", obj); cerrarModal(); toast((r.tipo==="factura"?"Factura":"Remito")+" cargado"); render();
+    await guardarDoc("ordenes", obj); cerrarModal(); toast((r.tipo==="factura"?"Factura":"Remito")+" cargado"+(evaluacion.critico ? " · "+evaluacion.estado : "")); render();
   };
 }
 function modalCerrar(o){
@@ -1177,8 +1254,9 @@ function vMaestro(tipo){
   $("#view").innerHTML = '<div class="row sp" style="margin-bottom:12px;"><input id="mq" placeholder="Buscar en '+esc(M.titulo.toLowerCase())+'" value="'+esc(buscaM)+'" style="max-width:340px">'+
     (puedeM(tipo) ? '<div class="row"><button class="btn" id="mPlant">⬇ Planilla modelo</button><button class="btn" id="mImp">Importar Excel</button><button class="btn p" id="mNew">+ Agregar</button></div>' : '<span class="hint">Solo lo cambia un administrador de Compras.</span>')+'</div>'+
     '<div class="card scroll" style="padding:6px 10px;"><div class="hint" style="padding:6px 4px">'+S.m[tipo].length+' cargados'+(lista.length>300?' · mostrando 300 de '+lista.length+' (usá el buscador)':'')+'</div>'+
-    (vis.length ? '<table class="stack"><thead><tr>'+M.campos.map(c => '<th>'+esc(c[1])+'</th>').join("")+'<th></th></tr></thead><tbody>'+
-      vis.map(x => '<tr>'+M.campos.map(c => '<td>'+esc(c[0]==="centroId" ? (x.centroId ? centroTxt(x.centroId) : "—") : (x[c[0]]??""))+'</td>').join("")+(puedeM(tipo) ? '<td style="white-space:nowrap"><button class="btn s" data-ed="'+esc(x.id)+'">Editar</button> <button class="btn s d" data-del="'+esc(x.id)+'">✕</button></td>' : '<td></td>')+'</tr>').join("")+'</tbody></table>'
+    (vis.length ? '<table class="stack"><thead><tr>'+M.campos.map(c => '<th>'+esc(c[1])+'</th>').join("")+(tipo==="proveedores" ? '<th>Crítico</th><th>Evaluación</th>' : '')+'<th></th></tr></thead><tbody>'+
+      vis.map(x => '<tr>'+M.campos.map(c => '<td>'+esc(c[0]==="centroId" ? (x.centroId ? centroTxt(x.centroId) : "—") : (x[c[0]]??""))+'</td>').join("")+
+        (tipo==="proveedores" ? (() => { const ev = evalProveedor(x.id); return '<td>'+(ev ? (ev.critico ? ICONO_CRITICO+' Sí' : 'No') : '<span class="hint">—</span>')+'</td><td>'+(ev && ev.ultima ? '<span class="pill '+claseEval(ev.ultima.estado)+'" title="Puntaje '+esc(ev.ultima.puntaje)+' · OC '+esc(ev.ultima.oc)+' · '+esc(fFecha(ev.ultima.fecha))+'">'+esc(ev.ultima.estado.replace("PROVEEDOR ",""))+'</span>' : '<span class="hint">—</span>')+'</td>'; })() : '')+(puedeM(tipo) ? '<td style="white-space:nowrap"><button class="btn s" data-ed="'+esc(x.id)+'">Editar</button> <button class="btn s d" data-del="'+esc(x.id)+'">✕</button></td>' : '<td></td>')+'</tr>').join("")+'</tbody></table>'
       : '<div class="empty">Todavía no hay '+esc(M.titulo.toLowerCase())+' cargados. Agregalos uno por uno o importá un Excel.</div>')+'</div>';
   $("#mq").oninput = e => { buscaM = e.target.value; const pos = e.target.selectionStart; render(); const el = $("#mq"); el.focus(); el.setSelectionRange(pos,pos); };
   if($("#mNew")) $("#mNew").onclick = () => editarMaestro(tipo, null);
@@ -1467,7 +1545,16 @@ function _vConfigFin(){
 const COSESA = { razon: "COMPAÑÍA DE OBRAS Y SERVICIOS ESPECIALES S.A.", cuit: "30-61859500-1",
   direccion: "Av. General Savio 6150, Complejo Industrial UCOMA 2, Córdoba Capital" };
 async function descargarPdf(o){
-  if(!window.jspdf){ toast("No se pudo cargar el generador de PDF", true); return; }
+  const blob = await pdfOc(o); if(!blob) return;
+  const nombre = o.numero+".pdf", url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000); toast("PDF "+nombre+" descargado");
+}
+function cargarScript(src){ return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("No se pudo cargar "+src)); document.head.appendChild(s); }); }
+const blobADataUrl = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+/* PDF de la OC con los documentos adjuntos al final (imágenes en hojas nuevas; los PDF se unen con pdf-lib) */
+async function pdfOc(o){
+  if(!window.jspdf){ toast("No se pudo cargar el generador de PDF", true); return null; }
   try{ await resolverNombres(); }catch(e){}
   const { jsPDF } = window.jspdf; const doc = new jsPDF({ unit:"mm", format:"a4" });
   const p = prov(o.proveedorId) || {}, t = totalOc(o), W = 210, M = 14;
@@ -1520,10 +1607,65 @@ async function descargarPdf(o){
     doc.setFont("helvetica","normal");
   }
   doc.setFontSize(8); doc.setTextColor(140,148,160); doc.text("Emitida por "+(o.emitidaPor ? siglasPara(o.emitidaPor) : "—")+" el "+(o.emitida||""), M, 290);
-  const blob = doc.output("blob"), nombre = o.numero+".pdf";
-  const url = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000); toast("PDF "+nombre+" descargado");
+  const adj = o.adjuntos || [];
+  for(const a of adj.filter(a => /^image\//.test(a.tipo))){
+    try{
+      const b = await (await fetch(API+"/adjuntos/"+a.id, { credentials:"same-origin" })).blob(), url = await blobADataUrl(b);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      doc.addPage(); doc.setFontSize(9); doc.setTextColor(110,118,130); doc.text("Adjunto de "+o.numero+": "+a.nombre, M, 12);
+      const maxW = W - 2*M, maxH = 297 - 30, k = Math.min(maxW / img.width, maxH / img.height);
+      doc.addImage(url, a.tipo === "image/png" ? "PNG" : "JPEG", M, 18, img.width * k, img.height * k);
+    }catch(e){ toast("No se pudo agregar el adjunto "+a.nombre, true); }
+  }
+  let blob = doc.output("blob");
+  const pdfs = adj.filter(a => a.tipo === "application/pdf");
+  if(pdfs.length){
+    try{
+      if(!window.PDFLib) await cargarScript("https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js");
+      const final = await PDFLib.PDFDocument.load(await blob.arrayBuffer());
+      for(const a of pdfs){
+        const src = await PDFLib.PDFDocument.load(await (await fetch(API+"/adjuntos/"+a.id, { credentials:"same-origin" })).arrayBuffer(), { ignoreEncryption: true });
+        (await final.copyPages(src, src.getPageIndices())).forEach(pg => final.addPage(pg));
+      }
+      blob = new Blob([await final.save()], { type:"application/pdf" });
+    }catch(e){ toast("No se pudieron unir los PDF adjuntos: "+e.message, true); }
+  }
+  return blob;
+}
+/* Enviar la OC por mail al proveedor (con copia a info@cosesahidro.com) */
+function enviarOc(o){
+  const p = prov(o.proveedorId) || {}, actual = (p.email || "").trim();
+  const pedir = (valor) => {
+    const m = modal('<h3>Enviar '+esc(o.numero)+' al proveedor</h3><p><b>'+esc(p.razon||"Proveedor")+'</b></p>'+
+      '<label class="f">Mail del proveedor</label><input id="mMail" type="email" value="'+esc(valor||"")+'" placeholder="compras@proveedor.com">'+
+      '<p class="hint">Se guarda en la ficha del proveedor para los próximos envíos. Va con copia a <b>info@cosesahidro.com</b> y con el PDF de la OC (incluye los adjuntos).</p>'+
+      '<div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn p" id="mSi">Enviar</button></div>');
+    m.querySelector("#mNo").onclick = cerrarModal;
+    m.querySelector("#mSi").onclick = () => { const v = m.querySelector("#mMail").value.trim(); if(!/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(v)){ toast("Escribí un mail válido", true); return; } mandar(v, m.querySelector("#mSi")); };
+  };
+  const mandar = async (para, btn) => {
+    if(btn) btn.disabled = true; toast("Armando el PDF y enviando…");
+    try{
+      const blob = await pdfOc(o); if(!blob) throw new Error("No se pudo armar el PDF");
+      const b64 = (await blobADataUrl(blob)).split(",")[1];
+      await api("POST", API+"/enviar", { oc: o.id, para, pdf: b64, fecha: ahora() });
+      cerrarModal(); toast(o.numero+" enviada a "+para+" (copia a info@cosesahidro.com)"); sincronizar();
+    }catch(e){
+      if(btn) btn.disabled = false;
+      if(/no está configurado/.test(e.message)){
+        cerrarModal();
+        const mm = modal('<h3>Falta configurar el envío de mails</h3><p>'+esc(e.message)+'</p><p>Mientras tanto podés descargar el PDF y mandarlo desde tu correo.</p>'+
+          '<div class="acts"><button class="btn" id="mNo">Cerrar</button><button class="btn" id="mPdf">Descargar PDF</button><a class="btn p" id="mMailto" href="mailto:'+encodeURIComponent(para)+'?cc=info@cosesahidro.com&subject='+encodeURIComponent("Orden de compra "+o.numero+" - COSESA")+'">Abrir mi correo</a></div>');
+        mm.querySelector("#mNo").onclick = cerrarModal; mm.querySelector("#mPdf").onclick = () => descargarPdf(o);
+      } else toast(e.message, true);
+    }
+  };
+  if(!actual){ pedir(""); return; }
+  const m = modal('<h3>Enviar '+esc(o.numero)+' al proveedor</h3><p>El proveedor <b>'+esc(p.razon||"")+'</b> tiene cargado el mail <b>'+esc(actual)+'</b>.</p><p>¿Lo enviamos a ese mail o querés cambiar la dirección?</p>'+
+    '<p class="hint">Va con copia a info@cosesahidro.com.</p><div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn" id="mCambiar">Cambiar dirección</button><button class="btn p" id="mSi">Enviar a '+esc(actual)+'</button></div>');
+  m.querySelector("#mNo").onclick = cerrarModal;
+  m.querySelector("#mCambiar").onclick = () => { cerrarModal(); pedir(actual); };
+  m.querySelector("#mSi").onclick = () => mandar(actual, m.querySelector("#mSi"));
 }
 
 /* ---------------- Arranque ---------------- */

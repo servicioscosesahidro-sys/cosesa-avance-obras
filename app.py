@@ -706,7 +706,8 @@ ENDPOINT_PERMISO = {
     # Módulo Compras (compras_app.py)
     "compras_app": "ver_compras", "compras_api_datos": "ver_compras", "compras_api_guardar": "ver_compras",
     "compras_api_borrar": "ver_compras", "compras_api_numero": "comp_oc",
-    "compras_api_numero_proximo": "comp_admin",
+    "compras_api_numero_proximo": "comp_admin", "compras_api_adjuntar": "comp_oc", "compras_api_adjunto": "ver_compras",
+    "compras_api_enviar": "comp_oc",
 }
 
 # Cómo encontrar la obra a partir del parámetro de la URL.

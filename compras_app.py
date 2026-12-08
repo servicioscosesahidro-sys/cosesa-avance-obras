@@ -22,16 +22,24 @@ firma se toma siempre del usuario que inició sesión.
 Todo vive en la misma base SQLite, así que entra en los backups a GitHub.
 Se registra desde app.py con init_app(app, helpers).
 """
+import base64
 import json
 import os
 import re
+import smtplib
+import ssl
+import uuid
+from email.message import EmailMessage
 
-from flask import flash, jsonify, redirect, request, send_file, url_for
+from flask import abort, flash, jsonify, redirect, request, send_file, url_for
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PANEL_HTML = os.path.join(BASE_DIR, "templates", "compras_app.html")
 
-PRIMER_NUMERO_OC = 77          # la primera OC real es la OC0000077
+PRIMER_NUMERO_OC = 77
+MAIL_COSESA = "info@cosesahidro.com"           # copia de cada OC enviada a un proveedor
+EXT_ADJUNTOS = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+TOPE_ADJUNTO = 20 * 1024 * 1024          # la primera OC real es la OC0000077
 COLECCIONES = ("maestros", "solicitudes", "ordenes")
 # Datos maestros que solo cambia un administrador del módulo (los proveedores y
 # artículos los puede agregar cualquier usuario de Compras mientras arma una OC).
@@ -363,5 +371,136 @@ def init_app(app, h):
             _nuevo_seq(db)
             db.commit()
             return jsonify({"ok": True, "prox_oc": n})
+        finally:
+            db.close()
+
+    # ------------------------------------------------------------ adjuntos de la OC
+    def _dir_adjuntos():
+        from db import DATA_DIR
+        d = os.path.join(DATA_DIR, "compras_adjuntos")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    @app.route("/compras/api/adjuntos", methods=["POST"])
+    @h.cosesa_required
+    def compras_api_adjuntar():
+        """Sube un documento (PDF o imagen) para adjuntar a una OC. Devuelve sus datos;
+        la pantalla los agrega a la lista 'adjuntos' de la OC."""
+        user = h.get_current_user()
+        if not h.puede("comp_oc", user):
+            return _err("No tenés permiso para adjuntar documentos a las OC.", 403)
+        f = request.files.get("archivo")
+        if not f or not f.filename:
+            return _err("No llegó ningún archivo.")
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in EXT_ADJUNTOS:
+            return _err("Solo se pueden adjuntar PDF, JPG o PNG.")
+        datos = f.read()
+        if len(datos) > TOPE_ADJUNTO:
+            return _err("El archivo pesa más de 20 MB.")
+        aid = uuid.uuid4().hex + ext
+        with open(os.path.join(_dir_adjuntos(), aid), "wb") as out:
+            out.write(datos)
+        return jsonify({"ok": True, "adjunto": {"id": aid, "nombre": f.filename[:120], "tipo": EXT_ADJUNTOS[ext],
+                                                "tam": len(datos), "por": _nombre(user)}})
+
+    @app.route("/compras/api/adjuntos/<aid>")
+    @h.cosesa_required
+    def compras_api_adjunto(aid):
+        if not _usa(h.get_current_user()):
+            abort(403)
+        if not re.fullmatch(r"[0-9a-f]{32}\.(pdf|jpg|jpeg|png)", aid or ""):
+            abort(404)
+        ruta = os.path.join(_dir_adjuntos(), aid)
+        if not os.path.isfile(ruta):
+            abort(404)
+        return send_file(ruta, mimetype=EXT_ADJUNTOS["." + aid.rsplit(".", 1)[1]], max_age=3600)
+
+    # ------------------------------------------------------------ enviar la OC por mail
+    def _smtp_config():
+        host = os.environ.get("SMTP_HOST", "").strip()
+        usuario = os.environ.get("SMTP_USER", "").strip()
+        clave = os.environ.get("SMTP_PASSWORD", "")
+        if not (host and usuario and clave):
+            return None
+        return {"host": host, "port": int(os.environ.get("SMTP_PORT", "587") or 587), "user": usuario, "password": clave,
+                "from": os.environ.get("SMTP_FROM", "").strip() or usuario,
+                "ssl": os.environ.get("SMTP_SSL", "").strip().lower() in ("1", "true", "si", "sí")}
+
+    def _mail_valido(m):
+        return bool(re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+", m or ""))
+
+    @app.route("/compras/api/enviar", methods=["POST"])
+    @h.cosesa_required
+    def compras_api_enviar():
+        """Envía la OC (PDF armado en la pantalla) al mail del proveedor, con copia a
+        info@cosesahidro.com. Guarda el mail en la ficha del proveedor y registra el envío en la OC."""
+        user = h.get_current_user()
+        if not h.puede("comp_oc", user):
+            return _err("No tenés permiso para enviar órdenes de compra.", 403)
+        body = request.get_json(silent=True) or {}
+        oc_id, para = body.get("oc"), (body.get("para") or "").strip()
+        if not _mail_valido(para):
+            return _err("El mail del proveedor no es válido.")
+        try:
+            pdf = base64.b64decode(body.get("pdf") or "", validate=True)
+        except (ValueError, TypeError):
+            return _err("No llegó el PDF de la OC.")
+        if not pdf.startswith(b"%PDF"):
+            return _err("No llegó el PDF de la OC.")
+        cfg = _smtp_config()
+        if cfg is None:
+            return _err("El envío de mails todavía no está configurado en el servidor (faltan SMTP_HOST, SMTP_USER y SMTP_PASSWORD en Render).", 400, sin_smtp=True)
+        db = get_db()
+        try:
+            row = _leer(db, "ordenes", oc_id) if _valida("ordenes", oc_id) else None
+            if not row or row["borrado"]:
+                return _err("No se encontró la OC.", 404)
+            oc = json.loads(row["data"])
+            # Mail del proveedor (se guarda para la próxima)
+            prov_nombre = ""
+            pid = oc.get("proveedorId")
+            for r in db.execute("SELECT id, data, version FROM compras_docs WHERE col = 'maestros' AND id LIKE 'proveedores-%' AND borrado = 0").fetchall():
+                d = json.loads(r["data"])
+                for it in d.get("items") or []:
+                    if it.get("id") == pid:
+                        prov_nombre = it.get("razon") or ""
+                        if (it.get("email") or "").strip().lower() != para.lower():
+                            it["email"] = para
+                            db.execute("UPDATE compras_docs SET data = ?, version = version + 1, seq = ?, actualizado_en = datetime('now'), actualizado_por = ? WHERE col = 'maestros' AND id = ?",
+                                       (json.dumps(d, ensure_ascii=False), _nuevo_seq(db), _nombre(user), r["id"]))
+            numero = oc.get("numero") or oc_id
+            msg = EmailMessage()
+            msg["Subject"] = f"Orden de compra {numero} - COSESA"
+            msg["From"] = cfg["from"]
+            msg["To"] = para
+            msg["Cc"] = MAIL_COSESA
+            msg["Reply-To"] = MAIL_COSESA
+            msg.set_content(
+                f"Estimados{(' de ' + prov_nombre) if prov_nombre else ''}:\n\n"
+                f"Les enviamos adjunta la orden de compra {numero} de COMPAÑÍA DE OBRAS Y SERVICIOS ESPECIALES S.A.\n\n"
+                f"Por favor envíen la factura a {MAIL_COSESA} y carguen en la factura y en el remito el número de esta orden de compra.\n\n"
+                f"Saludos,\n{_nombre(user)}\nCOSESA")
+            msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=f"{numero}.pdf")
+            try:
+                if cfg["ssl"] or cfg["port"] == 465:
+                    with smtplib.SMTP_SSL(cfg["host"], cfg["port"], context=ssl.create_default_context(), timeout=40) as s_:
+                        s_.login(cfg["user"], cfg["password"])
+                        s_.send_message(msg)
+                else:
+                    with smtplib.SMTP(cfg["host"], cfg["port"], timeout=40) as s_:
+                        s_.starttls(context=ssl.create_default_context())
+                        s_.login(cfg["user"], cfg["password"])
+                        s_.send_message(msg)
+            except Exception as e:
+                db.rollback()
+                return _err(f"No se pudo enviar el mail: {e}", 502)
+            # Registro del envío en la OC
+            oc.setdefault("envios", []).append({"fecha": body.get("fecha") or "", "para": para, "cc": MAIL_COSESA, "por": _nombre(user)})
+            oc.setdefault("log", []).append({"fecha": body.get("fecha") or "", "por": _nombre(user), "accion": f"Envió la OC a {para} (copia a {MAIL_COSESA})"})
+            db.execute("UPDATE compras_docs SET data = ?, version = version + 1, seq = ?, actualizado_en = datetime('now'), actualizado_por = ? WHERE col = 'ordenes' AND id = ?",
+                       (json.dumps(oc, ensure_ascii=False), _nuevo_seq(db), _nombre(user), oc_id))
+            db.commit()
+            return jsonify({"ok": True})
         finally:
             db.close()

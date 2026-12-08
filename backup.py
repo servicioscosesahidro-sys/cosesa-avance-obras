@@ -93,7 +93,8 @@ TOPE_ZIP_BYTES = 5 * 1024 * 1024     # archivos más grandes que esto van suelto
 
 
 def _es_archivo_suelto(rel_path, tam):
-    return rel_path.replace("\\", "/").startswith("uploads/") or tam > TOPE_ZIP_BYTES
+    rel = rel_path.replace("\\", "/")
+    return rel.startswith(("uploads/", "compras_adjuntos/")) or tam > TOPE_ZIP_BYTES
 
 
 def _archivos_locales():
