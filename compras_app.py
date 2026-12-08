@@ -94,7 +94,7 @@ def init_app(app, h):
     def _admin(user):
         return h.puede("comp_admin", user)
 
-    CLAVES = ("comp_solicitudes", "comp_aprobar", "comp_oc", "comp_anular", "comp_recepcion", "comp_maestros", "comp_admin")
+    CLAVES = ("comp_solicitudes", "comp_aprobar", "comp_oc", "comp_anular", "comp_recepcion", "comp_pagos", "comp_maestros", "comp_admin")
 
     def _permisos(user):
         return [k for k in CLAVES if h.puede(k, user)]
@@ -133,6 +133,9 @@ def init_app(app, h):
             return {"comp_oc"}
         necesita = set()
         cambios = _cambios(viejo, data, ignorar=("log", "aprobacion", "_quitarPorEdicion"))
+        if "pago" in cambios:
+            necesita.add("comp_pagos")
+            cambios.discard("pago")
         if "recepciones" in cambios or ("cierre" in cambios and data.get("estado") == "cerrada"):
             necesita.add("comp_recepcion")
             cambios -= {"recepciones", "cierre", "estado"}

@@ -215,7 +215,7 @@ const VERS = {}, RAW = { maestros:{}, solicitudes:{}, ordenes:{} };
 let SEQ = 0, PERM = { aprobar:false, admin:false }, URLS = {}, sincronizando = false;
 const ADMIN_MAESTROS = ["centros","depositos","compradores","formasPago","aprobadores"];
 const puedeM = tipo => ADMIN_MAESTROS.includes(tipo) ? PERM.admin : puede("comp_maestros");
-const CLAVES_COMPRAS = ["comp_solicitudes","comp_aprobar","comp_oc","comp_anular","comp_recepcion","comp_maestros","comp_admin"];
+const CLAVES_COMPRAS = ["comp_solicitudes","comp_aprobar","comp_oc","comp_anular","comp_recepcion","comp_pagos","comp_maestros","comp_admin"];
 let PERMISOS_C = [];
 const puede = k => PERMISOS_C.includes(k);
 function aplicarPermisosBody(){
@@ -314,6 +314,25 @@ function pintarBadges(){
   $("#bSol").textContent = S.sol.filter(s => s.estado === "solicitada").length || "";
   const ab = S.oc.filter(o => o.estado === "abierta").length;
   $("#bOc").textContent = ab || ""; $("#bDep").textContent = ab || "";
+}
+
+/* ---------------- Pagos de las OC ---------------- */
+const ocPagada = o => !!(o.pago && o.pago.pagada);
+function celdaPago(o){
+  if(o.estado === "anulada") return '<span class="hint">—</span>';
+  const pill = ocPagada(o) ? '<span class="pill aprobada" title="'+esc("Pagada el "+(o.pago.fecha||"")+" · "+(o.pago.por||""))+'">Pagada</span>' : '<span class="pill gris">Impaga</span>';
+  return puede("comp_pagos") ? '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;margin:0" data-pagobox="'+esc(o.id)+'" title="Marcar como pagada / impaga"><input type="checkbox" data-pago="'+esc(o.id)+'" '+(ocPagada(o)?"checked":"")+' style="width:auto">'+pill+'</label>' : pill;
+}
+async function cambiarPago(id, pagada){
+  const o = S.oc.find(x => x.id === id); if(!o) return;
+  const obj = JSON.parse(JSON.stringify(o));
+  if(pagada) obj.pago = { pagada: true, fecha: ahora(), por: quien() }; else delete obj.pago;
+  (obj.log = obj.log || []).push({ fecha: ahora(), por: quien(), accion: pagada ? "Marcó la OC como pagada" : "Marcó la OC como impaga" });
+  try{ await guardarDoc("ordenes", obj); toast(o.numero+(pagada ? " marcada como pagada" : " marcada como impaga")); }catch(e){ render(); }
+}
+function wirePagos(){
+  document.querySelectorAll("[data-pagobox]").forEach(l => l.onclick = e => e.stopPropagation());
+  document.querySelectorAll("[data-pago]").forEach(c => c.onchange = () => cambiarPago(c.dataset.pago, c.checked));
 }
 
 /* ---------------- Evaluación de proveedores (se hace al cargar el remito) ---------------- */
@@ -721,6 +740,8 @@ function aplicarFiltrosCol(lista, f, modo){
     if(f.estado && o.estado !== f.estado) return false;
     if(f.aprob === "si" && !apr) return false;
     if(f.aprob === "no" && (apr || o.estado === "anulada")) return false;
+    if(f.pago === "si" && !ocPagada(o)) return false;
+    if(f.pago === "no" && (ocPagada(o) || o.estado === "anulada")) return false;
     return true;
   });
 }
@@ -735,7 +756,7 @@ function filaFiltros(base, f, modo){
   return '<tr class="filtros">'+
     '<th>'+txt("num","N°")+'</th><th>'+sel("mes", meses, "Todas")+'</th><th>'+sel("comp", comps)+'</th><th>'+txt("prov","Proveedor")+'</th><th>'+txt("cont","Artículo")+'</th>'+
     (modo==="dep" ? '<th>'+sel("dep", dps)+'</th><th>'+txt("cc","N° o nombre")+'</th>' : '<th>'+txt("cc","N° o nombre")+'</th><th><div style="display:flex;gap:3px"><input class="fc" data-f="tmin" placeholder="mín" value="'+esc(f.tmin||"")+'" inputmode="decimal"><input class="fc" data-f="tmax" placeholder="máx" value="'+esc(f.tmax||"")+'" inputmode="decimal"></div></th>')+
-    '<th>'+sel("estado", [["abierta","Abierta"],["cerrada","Cerrada"],["anulada","Anulada"]])+'</th><th>'+sel("aprob", [["si","Aprobadas"],["no","Pendientes"]])+(hay ? '<button class="btn s" id="fcLimpiar" title="Quitar filtros" style="margin-top:4px;min-height:26px;padding:2px 8px">✕ Limpiar</button>' : '')+'</th></tr>';
+    '<th>'+sel("estado", [["abierta","Abierta"],["cerrada","Cerrada"],["anulada","Anulada"]])+'</th><th>'+sel("aprob", [["si","Aprobadas"],["no","Pendientes"]])+(modo==="dep" ? '' : '</th><th>'+sel("pago", [["si","Pagadas"],["no","Impagas"]]))+(hay ? '<button class="btn s" id="fcLimpiar" title="Quitar filtros" style="margin-top:4px;min-height:26px;padding:2px 8px">✕ Limpiar</button>' : '')+'</th></tr>';
 }
 function wireFiltrosCol(modo){
   const f = FC[modo === "dep" ? "dep" : "compras"];
@@ -754,15 +775,15 @@ function tablaOcs(lista, modo, conFiltros){
   if(!lista.length && !f) return '<div class="empty">No hay órdenes de compra con ese criterio.</div>';
   const corto = (t, n) => { t = String(t||""); return t.length > n ? t.slice(0, n-1)+"…" : t; };
   const estadoCorto = o => '<span class="pill '+o.estado+'">'+({abierta:"Abierta",cerrada:"Cerrada",anulada:"Anulada"}[o.estado]||o.estado)+'</span>'+((o.recepciones||[]).length && o.estado==="abierta" ? ' <span class="hint" title="Remitos / facturas cargados">'+o.recepciones.length+' rem.</span>' : '');
-  return '<table class="stack compacta"><thead><tr><th>N° OC</th><th>Fecha</th><th title="Comprador">Comp.</th><th>Proveedor</th><th>Contenido</th>'+(modo==="dep"?'<th>Depósito</th><th>C. costos</th>':'<th>C. costos</th>')+(modo==="dep"?'':'<th class="n">Total</th>')+'<th>Estado</th><th title="Aprobó">Aprob.</th></tr>'+(f ? filaFiltros(base, f, modo) : '')+'</thead><tbody>'+
-    (!lista.length ? '<tr><td colspan="10" class="empty">Ninguna OC coincide con los filtros.</td></tr>' : '')+
+  return '<table class="stack compacta"><thead><tr><th>N° OC</th><th>Fecha</th><th title="Comprador">Comp.</th><th>Proveedor</th><th>Contenido</th>'+(modo==="dep"?'<th>Depósito</th><th>C. costos</th>':'<th>C. costos</th>')+(modo==="dep"?'':'<th class="n">Total</th>')+'<th>Estado</th><th title="Aprobó">Aprob.</th>'+(modo==="dep"?'':'<th>Pago</th>')+'</tr>'+(f ? filaFiltros(base, f, modo) : '')+'</thead><tbody>'+
+    (!lista.length ? '<tr><td colspan="11" class="empty">Ninguna OC coincide con los filtros.</td></tr>' : '')+
     lista.map(o => { const p = prov(o.proveedorId) || {}, its = o.items || [], cont = its.map(i => i.descripcion).join(", "), apr = aprobadorDe(o), c = centro(o.centroId), d = depo(o.depositoId);
       const multi = its.some(i => i.dist && i.dist.length > 1);
       return '<tr class="click" data-oc="'+esc(o.id)+'"><td class="mono">'+esc(o.numero)+(o.ejemplo ? ' <span class="pill gris" title="Orden de ejemplo">ej.</span>' : '')+'</td><td>'+fFecha(o.fecha).replace(/\/(\d{2})(\d{2})$/, "/$2")+'</td><td class="mono" title="'+esc(nombreDe("compradores", o.compradorId))+'">'+esc(siglasDe(o.compradorId))+'</td>'+
-        '<td title="'+esc(provTxt(o.proveedorId))+'">'+esc(corto(p.razon||"—", 26))+'</td><td title="'+esc(cont)+'">'+esc(corto(cont, 34))+(its.length>1?' <span class="hint">('+its.length+')</span>':'')+'</td>'+
+        '<td title="'+esc(provTxt(o.proveedorId))+'">'+esc(corto(p.razon||"—", 26))+'</td><td title="'+esc(cont)+'">'+esc(corto(cont, 28))+(its.length>1?' <span class="hint">('+its.length+')</span>':'')+'</td>'+
         (modo==="dep" ? '<td title="'+esc(nombreDe("depositos", o.depositoId))+'">'+esc(multi ? "Varios" : (d ? (d.codigo || d.nombre) : "—"))+'</td>' : '')+((() => { const cs = centrosDeOc(o); return '<td title="'+esc(cs.map(centroTxt).join(" / "))+'">'+esc(cs.length > 1 ? cs.map(ccCod).join("; ") : (c ? (c.codigo || c.nombre) : "—"))+'</td>'; })())+
         (modo==="dep" ? '' : '<td class="n">'+money(totalOc(o).total, o.moneda)+'</td>')+
-        '<td>'+estadoCorto(o)+'</td><td>'+(o.estado==="anulada" ? '—' : apr ? '<span style="color:var(--ok);font-weight:700" title="'+esc(apr.nombre)+'">✓ '+esc(apr.iniciales)+'</span>' : '<span class="hint">Pend.</span>')+'</td></tr>'; }).join("")+'</tbody></table>';
+        '<td>'+estadoCorto(o)+'</td><td>'+(o.estado==="anulada" ? '—' : apr ? '<span style="color:var(--ok);font-weight:700" title="'+esc(apr.nombre)+'">✓ '+esc(apr.iniciales)+'</span>' : '<span class="hint">Pend.</span>')+'</td>'+(modo==="dep"?'':'<td>'+celdaPago(o)+'</td>')+'</tr>'; }).join("")+'</tbody></table>';
 }
 function vOrdenes(){
   if(sub && sub.tipo === "ocform") return formOc(sub.id, sub.desdeSol, sub.desdeItems);
@@ -780,7 +801,7 @@ function vOrdenes(){
   document.querySelectorAll("[data-fo]").forEach(b => b.onclick = () => { filtroOc = b.dataset.fo; render(); });
   $("#bq").oninput = e => { buscaOc = e.target.value; const pos = e.target.selectionStart; render(); const el = $("#bq"); el.focus(); el.setSelectionRange(pos,pos); };
   $("#nOc").onclick = () => ir("ordenes", {tipo:"ocform"});
-  wireFiltrosCol("compras");
+  wireFiltrosCol("compras"); wirePagos();
   document.querySelectorAll("[data-oc]").forEach(r => r.onclick = () => ir("ordenes", {tipo:"oc", id:r.dataset.oc}));
 }
 
@@ -937,6 +958,7 @@ function detalleOc(id, modo){
       '<div><span>Comprador</span><span title="'+esc(nombreDe("compradores", o.compradorId))+'">'+esc(siglasDe(o.compradorId))+'</span></div>'+
       '<div><span>Aprobó</span>'+(aprobadorDe(o) ? esc(aprobadorDe(o).iniciales)+" · "+esc(aprobadorDe(o).nombre) : "Pendiente")+'</div>'+
       '<div><span>Centro de costos</span>'+esc(centrosTxtOc(o))+'</div>'+
+      (modo !== "dep" ? '<div><span>Pago</span>'+celdaPago(o)+(ocPagada(o) ? ' <span class="hint">'+esc(o.pago.fecha||"")+' · '+esc(o.pago.por||"")+'</span>' : '')+'</div>' : '')+
       '<div><span>Depósito de entrega</span>'+esc(nombreDe("depositos", o.depositoId))+'</div>'+
       '<div><span>Forma de pago</span>'+esc(nombreDe("formasPago", o.formaPagoId))+'</div>'+
       '<div><span>Entrega</span>'+(o.modoEntrega==="retiro" ? "COSESA retira del proveedor" : "El proveedor entrega en COSESA")+'</div>'+
@@ -963,6 +985,7 @@ function detalleOc(id, modo){
   $("#volver").onclick = () => ir(modo==="dep" ? "deposito" : "ordenes");
   $("#pdf").onclick = () => descargarPdf(o);
   if($("#enviar")) $("#enviar").onclick = () => enviarOc(o);
+  wirePagos();
   if($("#adjFile")) $("#adjFile").onchange = async e => {
     const f = e.target.files[0]; if(!f) return;
     if(f.size > 20*1024*1024){ toast("El archivo pesa más de 20 MB", true); return; }

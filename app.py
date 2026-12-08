@@ -617,6 +617,9 @@ MODULOS_PERMISOS = [
          ("Depósito", [
              ("comp_recepcion", "Cargar remitos y facturas y cerrar órdenes de compra", False),
          ]),
+         ("Pagos", [
+             ("comp_pagos", "Marcar órdenes de compra como pagadas o impagas", False),
+         ]),
          ("Datos", [
              ("comp_maestros", "Agregar, editar e importar proveedores y artículos", False),
              ("comp_admin", "Centros de costos, depósitos, compradores, formas de pago y numeración de OC", False),
