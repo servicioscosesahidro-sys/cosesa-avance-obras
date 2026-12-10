@@ -327,6 +327,19 @@ def init_app(app, h):
         try:
             db.execute("BEGIN IMMEDIATE")
             row = _leer(db, col, did)
+            if row and not row["borrado"] and col == "solicitudes":
+                # Una solicitud que ya generó una OC no se borra
+                for o in db.execute("SELECT data FROM compras_docs WHERE col = 'ordenes' AND borrado = 0"):
+                    oc = json.loads(o["data"] or "{}")
+                    usa = oc.get("solicitudId") == did
+                    for l in oc.get("items") or []:
+                        orig = l.get("origen")
+                        for x in (orig if isinstance(orig, list) else [orig] if orig else []):
+                            if isinstance(x, dict) and x.get("solId") == did:
+                                usa = True
+                    if usa:
+                        db.rollback()
+                        return _err("No se puede eliminar: la solicitud ya generó la " + str(oc.get("numero") or "OC") + ".", 409)
             if row and not row["borrado"]:
                 seq = _nuevo_seq(db)
                 db.execute("UPDATE compras_docs SET borrado = 1, data = '{}', version = version + 1, seq = ?, "

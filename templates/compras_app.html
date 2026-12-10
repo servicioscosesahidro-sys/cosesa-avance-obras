@@ -675,6 +675,7 @@ function formSolicitud(id){
       (s && s.estado === "rechazada" ? '<button class="btn" id="sReenviar">Volver a solicitada</button>' : '')+
       (s && s.estado === "aprobada" && (s.items||[]).some(i => !ocDeItem(s, i)) ? '<button class="btn g" id="sGenOC">Generar OC con '+((s.items||[]).some(i => ocDeItem(s, i)) ? "los artículos que faltan" : "esta solicitud")+'</button>' : '')+
       (s && s.ocNumero ? '<button class="btn" id="sVerOC">Ver '+esc(s.ocNumero)+'</button>' : '')+
+      (s && !s.ocNumero && !(s.items||[]).some(i => ocDeItem(s, i)) && puede("comp_solicitudes") ? '<button class="btn d" id="sEliminar" style="margin-left:auto">Eliminar solicitud</button>' : '')+
     '</div>';
   wireLineas(false);
   if(bloqueada) document.querySelectorAll("#view .card input, #view .card select, #view .card textarea, #view .card button").forEach(e => e.disabled = true);
@@ -711,6 +712,14 @@ function formSolicitud(id){
   if($("#sAprobar")) $("#sAprobar").onclick = () => decidir(true);
   if($("#sRechazar")) $("#sRechazar").onclick = () => decidir(false);
   if($("#sReenviar")) $("#sReenviar").onclick = async () => { const obj = JSON.parse(JSON.stringify(s)); obj.estado = "solicitada"; delete obj.decision; (obj.log=obj.log||[]).push({fecha:ahora(),por:quien(),accion:"Volvió a solicitada"}); await guardarDoc("solicitudes", obj); ir("solicitudes",{tipo:"solform",id:s.id}); };
+  if($("#sEliminar")) $("#sEliminar").onclick = () => {
+    const m = modal('<h3>Eliminar '+esc(s.numero)+'</h3><p>Se borra la solicitud y todo su registro. No se puede deshacer.</p><div class="acts"><button class="btn" id="mNo">Cancelar</button><button class="btn d" id="mSi">Eliminar</button></div>');
+    m.querySelector("#mNo").onclick = cerrarModal;
+    m.querySelector("#mSi").onclick = async () => {
+      try{ await api("POST", API+"/borrar", { col:"solicitudes", id: s.id }); }catch(e){ toast(e.message, true); return; }
+      delete RAW.solicitudes[s.id]; delete VERS["solicitudes/"+s.id]; aplicarDocs([]); cerrarModal(); toast("Solicitud "+s.numero+" eliminada"); ir("solicitudes");
+    };
+  };
   if($("#sGenOC")) $("#sGenOC").onclick = () => ir("ordenes", {tipo:"ocform", desdeSol: s.id});
   if($("#sVerOC")) $("#sVerOC").onclick = () => { const o = S.oc.find(x => x.numero === s.ocNumero); if(o) ir("ordenes", {tipo:"oc", id:o.id}); };
 }
