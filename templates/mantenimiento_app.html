@@ -403,6 +403,9 @@ textarea{ resize:vertical; min-height:70px; }
 .modal-back{ position:fixed; inset:0; background:hsl(215 30% 8% / .55); backdrop-filter:blur(2px); z-index:100; display:flex; align-items:center; justify-content:center; padding:20px; }
 .modal{ background:var(--surface); border-radius:var(--radius-lg); max-width:460px; width:100%; box-shadow:var(--shadow-lg); border:1px solid var(--border-soft); overflow:hidden; }
 .modal-body{ padding:22px; }
+.fila-filtros th{ padding-top:0; padding-bottom:8px; }
+.col-filter{ width:100%; min-width:54px; font:inherit; font-size:12px; font-weight:500; text-transform:none; letter-spacing:0; padding:5px 7px; border:1px solid var(--border-soft); border-radius:7px; background:var(--surface); color:var(--ink); }
+.col-filter:focus{ outline:none; border-color:var(--brand-500, #0878c0); }
 .modal-body h3{ font-size:19px; margin-bottom:8px; }
 .modal-body p{ font-size:13.5px; color:var(--ink-soft); margin-bottom:18px; line-height:1.5; }
 .modal-actions{ display:flex; gap:10px; justify-content:flex-end; padding:14px 22px; background:var(--surface-2); border-top:1px solid var(--border-soft); }
@@ -863,9 +866,9 @@ function toast(msg, kind){
 }
 
 /* ================= MODAL ================= */
-function showModal(html){
+function showModal(html, ancho){
   var root = document.getElementById("modalRoot");
-  root.innerHTML = '<div class="modal-back" id="modalBack"><div class="modal">'+html+'</div></div>';
+  root.innerHTML = '<div class="modal-back" id="modalBack"><div class="modal"'+(ancho?' style="max-width:1100px;"':'')+'>'+html+'</div></div>';
   document.getElementById("modalBack").addEventListener("click", function(e){ if(e.target.id==="modalBack") closeModal(); });
 }
 function closeModal(){ document.getElementById("modalRoot").innerHTML = ""; }
@@ -1246,10 +1249,11 @@ function viewStock(){
   setHeader("Stock de repuestos");
   var q = (window.__stockQuery||"").toLowerCase();
   var filter = window.__stockFilter||"todos";
+  var cf = window.__stockCol || (window.__stockCol = {});
   var list = state.parts.filter(function(p){
     var matchesQ = !q || (p.nombre+" "+p.codigo+" "+p.marca).toLowerCase().indexOf(q)>=0;
     var matchesF = filter==="todos" || partStatus(p)===filter;
-    return matchesQ && matchesF;
+    return matchesQ && matchesF && pasaFiltrosStock(p, cf);
   }).sort(function(a,b){ return partStatus(a)===partStatus(b) ? a.nombre.localeCompare(b.nombre) : (rank(partStatus(a))-rank(partStatus(b))); });
   function rank(s){ return s==="crit"?0:s==="warn"?1:2; }
 
@@ -1272,18 +1276,27 @@ function viewStock(){
       '</div>'+
     '</div>'+
     '<div style="display:flex; gap:8px;">'+
+      '<button class="btn btn-secondary btn-sm" data-action="print-stock" title="Imprime la lista tal como está filtrada"><svg><use href="#i-print"/></svg>Imprimir reporte</button>'+
       '<button class="btn btn-secondary btn-sm" data-action="export-stock"><svg><use href="#i-history"/></svg>Exportar CSV</button>'+
       (puede("mant_stock") ? '<button class="btn btn-secondary btn-sm" data-action="stock-remito"><svg><use href="#i-upload"/></svg>Ingreso por remito</button>' : '')+
       (puede("mant_repuestos") ? '<button class="btn btn-primary btn-sm" data-action="part-new"><svg><use href="#i-plus"/></svg>Nuevo repuesto</button>' : '')+
     '</div>'+
   '</div>';
 
-  html += '<div class="table-wrap"><table><thead><tr><th>Repuesto</th><th>Código</th><th>Marca</th><th>Usado en</th><th>Mín.</th><th>Máx.</th><th>Stock</th><th>Estado</th><th></th></tr></thead><tbody>';
+  window.__stockLista = list;
+  var hayCol = Object.keys(cf).some(function(k){ return cf[k]; });
+  function fTxt(k, ph){ return '<th><input class="col-filter" id="cf_'+k+'" data-colf="'+k+'" placeholder="'+ph+'" value="'+escapeHtml(cf[k]||"")+'"></th>'; }
+  html += '<div class="table-wrap"><table class="tabla-stock"><thead><tr><th>Repuesto</th><th>Código</th><th>Marca</th><th>Usado en</th><th>Mín.</th><th>Máx.</th><th>Stock</th><th>Estado</th><th>'+
+      '<div style="display:flex;gap:4px;justify-content:flex-end;">'+(hayCol ? '<button class="btn btn-ghost btn-sm" data-action="stock-colf-clear" title="Quitar filtros de columnas">✕ Filtros</button>' : '')+'</div></th></tr>'+
+    '<tr class="fila-filtros">'+fTxt("nombre","Filtrar…")+fTxt("codigo","Filtrar…")+fTxt("marca","Filtrar…")+fTxt("usado","Filtrar…")+
+      fTxt("min","ej. >2")+fTxt("max","ej. 5")+fTxt("stock","ej. 0")+
+      '<th><select class="col-filter" id="cf_estado" data-colf="estado"><option value="">Todos</option>'+[["crit","Sin stock"],["warn","Bajo mínimo"],["ok","OK"]].map(function(o){ return '<option value="'+o[0]+'"'+(cf.estado===o[0]?" selected":"")+'>'+o[1]+'</option>'; }).join("")+'</select></th><th class="cell-muted" style="font-size:11.5px;font-weight:600;text-transform:none;letter-spacing:0;">'+list.length+' de '+state.parts.length+'</th></tr>'+
+    '</thead><tbody>';
   if(list.length===0){ html += '<tr><td colspan="9">'+emptyState("i-search","No se encontraron repuestos.")+'</td></tr>'; }
   list.forEach(function(p){
     var sm = stockMeta(partStatus(p));
     html += '<tr>'+
-      '<td class="cell-strong">'+escapeHtml(p.nombre)+'</td>'+
+      '<td class="cell-strong row-link" data-action="part-movs" data-id="'+p.id+'" title="Ver los movimientos de este repuesto">'+escapeHtml(p.nombre)+'</td>'+
       '<td class="mono cell-muted">'+escapeHtml(p.codigo)+'</td>'+
       '<td class="cell-muted">'+escapeHtml(p.marca)+'</td>'+
       '<td class="cell-muted" style="font-size:12px;">'+escapeHtml((p.usadoEn||[]).join(", "))+'</td>'+
@@ -1292,6 +1305,7 @@ function viewStock(){
       '<td class="td-num cell-strong">'+p.stock+'</td>'+
       '<td><span class="pill '+sm.cls+'">'+sm.label+'</span></td>'+
       '<td><div style="display:flex; gap:4px;">'+
+        '<button class="btn btn-ghost btn-sm" data-action="part-movs" data-id="'+p.id+'" title="Ver movimientos"><svg><use href="#i-history"/></svg></button>'+
         '<button class="btn btn-ghost btn-sm" data-action="stock-adjust" data-id="'+p.id+'" data-dir="in" title="Ingreso"><svg><use href="#i-pkg-plus"/></svg></button>'+
         '<button class="btn btn-ghost btn-sm" data-action="stock-adjust" data-id="'+p.id+'" data-dir="out" title="Salida"><svg><use href="#i-pkg-minus"/></svg></button>'+
         (puede("mant_repuestos") ? '<button class="btn btn-ghost btn-sm" data-action="part-edit" data-id="'+p.id+'" title="Editar repuesto"><svg><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm" data-action="part-delete" data-id="'+p.id+'" title="Eliminar repuesto"><svg><use href="#i-x"/></svg></button>' : '')+
@@ -1303,6 +1317,126 @@ function viewStock(){
   document.getElementById("view").innerHTML = html;
   var si = document.getElementById("stockSearch");
   if(si){ si.oninput = function(){ window.__stockQuery = si.value; renderPreserveFocus("stock"); }; }
+  document.querySelectorAll("[data-colf]").forEach(function(inp){
+    var ev = inp.tagName==="SELECT" ? "onchange" : "oninput";
+    inp[ev] = function(){
+      window.__stockCol[inp.dataset.colf] = inp.value; var id = inp.id, pos = inp.selectionStart;
+      render(); var el = document.getElementById(id);
+      if(el){ el.focus(); if(el.setSelectionRange && pos!=null) try{ el.setSelectionRange(pos, pos); }catch(e){} }
+    };
+  });
+}
+
+/* Filtros por columna del stock: texto que contenga, y números con =, >, <, >=, <= */
+function pasaNumero(v, f){
+  f = (f||"").replace(/\s+/g,""); if(!f) return true;
+  var m = f.match(/^(>=|<=|>|<|=)?(-?\d+(?:[.,]\d+)?)$/); if(!m) return true;
+  var n = Number(m[2].replace(",", ".")), op = m[1]||"=";
+  v = Number(v)||0;
+  return op===">" ? v>n : op==="<" ? v<n : op===">=" ? v>=n : op==="<=" ? v<=n : v===n;
+}
+function pasaFiltrosStock(p, cf){
+  function txt(v, f){ return !f || normTxt(v).indexOf(normTxt(f))>=0; }
+  return txt(p.nombre, cf.nombre) && txt(p.codigo, cf.codigo) && txt(p.marca, cf.marca) && txt((p.usadoEn||[]).join(" "), cf.usado) &&
+    pasaNumero(p.min, cf.min) && pasaNumero(p.max, cf.max) && pasaNumero(p.stock, cf.stock) && (!cf.estado || partStatus(p)===cf.estado);
+}
+function normTxt(v){ return String(v==null?"":v).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""); }
+
+/* Movimientos de un repuesto, con la orden de mantenimiento y quién lo consumió */
+var TIPO_MOV = { consumo:"Consumo (mantenimiento)", ingreso:"Ingreso", ajuste:"Ajuste manual", reversion:"Devolución / reversión" };
+function ordenDeMovimiento(mv){
+  var m = (mv.ref||"").match(/(?:orden|mantenimiento)\s+([A-Za-z]{1,3}-?\d+|MT[\w-]+)/i); if(!m) return null;
+  var k = m[1];
+  return state.maintenances.find(function(r){ return r.numero===k || r.id===k; }) || null;
+}
+function filasMovimientosParte(partId){
+  return state.movements.filter(function(mv){ return mv.partId===partId; }).map(function(mv){
+    var o = ordenDeMovimiento(mv), maq = o ? getMachine(o.machineId) : null;
+    return { mv: mv, orden: o, numero: o ? (o.numero||o.id) : "", unidad: o ? (maq ? maq.nombre : (o.equipoTexto || (o.solicitud ? o.solicitud.obra : "") || "Equipo de planta")) : "",
+             responsable: o ? (o.tecnico||"") : "", registro: mv.cargadoPor || "" };
+  });
+}
+function openPartMovs(id){
+  var p = getPart(id); if(!p) return;
+  var filas = filasMovimientosParte(id);
+  var cons = 0, ing = 0; filas.forEach(function(f){ if(f.mv.delta<0) cons += -f.mv.delta; else ing += f.mv.delta; });
+  var sm = stockMeta(partStatus(p));
+  var cuerpo = filas.length ? filas.map(function(f){
+    var mv = f.mv, pos = mv.delta>=0;
+    return '<tr>'+
+      '<td class="mono cell-muted" style="white-space:nowrap;">'+fmtDate(mv.fecha)+'</td>'+
+      '<td class="cell-muted" style="font-size:12.5px;">'+(TIPO_MOV[mv.tipo]||escapeHtml(mv.tipo))+'</td>'+
+      '<td class="mono td-num" style="color:'+(pos?"var(--ok-ink)":"var(--crit-ink)")+';font-weight:700;">'+(pos?"+":"")+mv.delta+'</td>'+
+      '<td class="mono td-num">'+mv.stockResultante+'</td>'+
+      '<td>'+(f.orden ? '<a href="#/ot/'+encodeURIComponent(f.orden.id)+'" class="mono" style="font-weight:800;white-space:nowrap;" data-cerrar-modal="1">'+escapeHtml(f.numero)+'</a>' : '<span class="cell-muted">—</span>')+'</td>'+
+      '<td class="cell-muted" style="font-size:12.5px;">'+escapeHtml(f.unidad||"—")+'</td>'+
+      '<td style="font-size:12.5px;">'+escapeHtml(f.responsable||"—")+'</td>'+
+      '<td class="cell-muted" style="font-size:12px;">'+escapeHtml(f.registro||"—")+'</td>'+
+      '<td class="cell-muted" style="font-size:12px;max-width:220px;">'+escapeHtml(mv.ref||"")+'</td>'+
+    '</tr>';
+  }).join("") : '<tr><td colspan="9">'+emptyState("i-list","Este repuesto todavía no tiene movimientos.")+'</td></tr>';
+  showModal('<div class="modal-body">'+
+      '<div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">'+
+        '<div><h3 style="margin-bottom:4px;">'+escapeHtml(p.nombre)+'</h3><div class="cell-muted" style="font-size:12.5px;">'+[p.codigo?"Código "+p.codigo:"", p.marca||"", (p.usadoEn||[]).join(", ")].filter(Boolean).map(escapeHtml).join(" · ")+'</div></div>'+
+        '<div style="display:flex;gap:8px;align-items:center;"><span class="pill '+sm.cls+'">'+sm.label+'</span><span class="cell-strong">Stock: '+p.stock+'</span><span class="cell-muted" style="font-size:12px;">(mín. '+p.min+' · máx. '+p.max+')</span></div>'+
+      '</div>'+
+      '<div style="display:flex;gap:18px;margin:12px 0;font-size:13px;"><span>Movimientos: <b>'+filas.length+'</b></span><span>Total consumido / salidas: <b style="color:var(--crit-ink)">'+cons+'</b></span><span>Total ingresado: <b style="color:var(--ok-ink)">'+ing+'</b></span></div>'+
+      '<div class="table-wrap" style="max-height:56vh;overflow:auto;"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cant.</th><th>Stock</th><th>Orden</th><th>Unidad / equipo</th><th>Responsable</th><th>Registrado por</th><th>Detalle</th></tr></thead><tbody>'+cuerpo+'</tbody></table></div>'+
+    '</div><div class="modal-actions"><button class="btn btn-secondary" id="pmPrint"><svg><use href="#i-print"/></svg>Imprimir</button><button class="btn btn-primary" id="mCancel">Cerrar</button></div>', true);
+  document.getElementById("mCancel").onclick = closeModal;
+  document.getElementById("pmPrint").onclick = function(){ imprimirMovsParte(id); };
+  document.querySelectorAll("[data-cerrar-modal]").forEach(function(a){ a.addEventListener("click", function(){ closeModal(); }); });
+}
+
+/* ---------- Reportes imprimibles ---------- */
+function imprimirReporte(titulo, sub, cuerpo, archivo){
+  var html = '<!doctype html><html><head><meta charset="utf-8"><title>'+escapeHtml(titulo)+'</title><style>'+
+    'body{font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;margin:28px;}'+
+    '.hd{display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid #0878c0;padding-bottom:12px;margin-bottom:16px;}'+
+    '.hd img{height:48px;} .hd .doc{text-align:right;} .hd h1{font-size:18px;margin:0 0 4px;} .hd .sub{font-size:12px;color:#555;}'+
+    '.res{display:flex;gap:22px;flex-wrap:wrap;font-size:12.5px;margin:0 0 14px;} .res b{font-size:14px;}'+
+    'table{width:100%;border-collapse:collapse;} th,td{border:1px solid #ccc;padding:5px 7px;font-size:11.5px;text-align:left;vertical-align:top;}'+
+    'th{background:#f2f2f2;} td.n{text-align:right;font-family:monospace;} .crit{color:#b42318;font-weight:bold;} .warn{color:#b54708;font-weight:bold;} .ok{color:#067647;}'+
+    '.foot{margin-top:22px;font-size:10px;color:#999;} @media print{body{margin:10mm;} tr{page-break-inside:avoid;}}'+
+    '</style></head><body><div class="hd">'+(LOGO_SRC?'<img src="'+LOGO_SRC+'" alt="COSESA">':'<div style="font-weight:bold;font-size:20px;">COSESA</div>')+
+    '<div class="doc"><h1>'+escapeHtml(titulo)+'</h1><div class="sub">'+sub+'</div></div></div>'+cuerpo+
+    '<div class="foot">COSESA · Plataforma COSESA · Mantenimiento · Emitido el '+fmtDate(todayISO())+(currentUser()?' por '+escapeHtml(currentUser().nombre):'')+'</div></body></html>';
+  if(window.claude && window.claude.use){
+    saveFile({ filename: archivo+".html", data: html.replace('</body></html>','<script>window.addEventListener("load",function(){setTimeout(function(){window.print();},300);});<\/script></body></html>'),
+      mime:"text/html;charset=utf-8", okMsg:"Reporte descargado: abrilo y se imprime solo" });
+    return;
+  }
+  var win = window.open("", "_blank", "width=1000,height=1000");
+  if(!win){ toast("El navegador bloqueó la ventana de impresión. Habilitá pop-ups para este sitio.", "err"); return; }
+  win.document.open(); win.document.write(html); win.document.close(); win.focus();
+  setTimeout(function(){ try{ win.print(); }catch(e){} }, 400);
+}
+function imprimirMovsParte(id){
+  var p = getPart(id); if(!p) return;
+  var filas = filasMovimientosParte(id), cons = 0, ing = 0;
+  filas.forEach(function(f){ if(f.mv.delta<0) cons += -f.mv.delta; else ing += f.mv.delta; });
+  var cuerpo = '<div class="res"><span>Repuesto<br><b>'+escapeHtml(p.nombre)+'</b></span><span>Código<br><b>'+escapeHtml(p.codigo||"—")+'</b></span><span>Marca<br><b>'+escapeHtml(p.marca||"—")+'</b></span>'+
+    '<span>Stock actual<br><b>'+p.stock+'</b> (mín. '+p.min+' · máx. '+p.max+')</span><span>Consumido / salidas<br><b>'+cons+'</b></span><span>Ingresado<br><b>'+ing+'</b></span></div>'+
+    '<table><thead><tr><th>Fecha</th><th>Tipo</th><th>Cant.</th><th>Stock</th><th>Orden</th><th>Unidad / equipo</th><th>Responsable</th><th>Registrado por</th><th>Detalle</th></tr></thead><tbody>'+
+    (filas.map(function(f){ var mv=f.mv; return '<tr><td>'+fmtDate(mv.fecha)+'</td><td>'+(TIPO_MOV[mv.tipo]||escapeHtml(mv.tipo))+'</td><td class="n">'+(mv.delta>=0?"+":"")+mv.delta+'</td><td class="n">'+mv.stockResultante+'</td><td><b>'+escapeHtml(f.numero||"—")+'</b></td><td>'+escapeHtml(f.unidad||"—")+'</td><td>'+escapeHtml(f.responsable||"—")+'</td><td>'+escapeHtml(f.registro||"—")+'</td><td>'+escapeHtml(mv.ref||"")+'</td></tr>'; }).join("") || '<tr><td colspan="9">Sin movimientos.</td></tr>')+
+    '</tbody></table>';
+  imprimirReporte("Movimientos de repuesto", escapeHtml(p.nombre), cuerpo, "movimientos_"+(p.codigo||p.id));
+}
+function imprimirStock(){
+  var list = window.__stockLista || state.parts, cf = window.__stockCol||{}, filtro = window.__stockFilter||"todos";
+  var LBL = { crit:"Sin stock", warn:"Bajo mínimo", ok:"OK" };
+  var crit = 0, warn = 0; list.forEach(function(p){ var s = partStatus(p); if(s==="crit") crit++; else if(s==="warn") warn++; });
+  var desc = [];
+  if(filtro!=="todos") desc.push("Estado: "+LBL[filtro]);
+  if(window.__stockQuery) desc.push('Búsqueda: "'+window.__stockQuery+'"');
+  [["nombre","Repuesto"],["codigo","Código"],["marca","Marca"],["usado","Usado en"],["min","Mín."],["max","Máx."],["stock","Stock"]].forEach(function(k){ if(cf[k[0]]) desc.push(k[1]+": "+cf[k[0]]); });
+  if(cf.estado) desc.push("Estado: "+LBL[cf.estado]);
+  var cuerpo = '<div class="res"><span>Repuestos listados<br><b>'+list.length+'</b></span><span>Sin stock<br><b class="crit">'+crit+'</b></span><span>Bajo mínimo<br><b class="warn">'+warn+'</b></span><span>OK<br><b class="ok">'+(list.length-crit-warn)+'</b></span>'+
+    (desc.length ? '<span>Filtros aplicados<br><b style="font-size:12px;">'+escapeHtml(desc.join(" · "))+'</b></span>' : '')+'</div>'+
+    '<table><thead><tr><th>Repuesto</th><th>Código</th><th>Marca</th><th>Usado en</th><th>Mín.</th><th>Máx.</th><th>Stock</th><th>A reponer</th><th>Estado</th></tr></thead><tbody>'+
+    list.map(function(p){ var s = partStatus(p); return '<tr><td><b>'+escapeHtml(p.nombre)+'</b></td><td>'+escapeHtml(p.codigo||"")+'</td><td>'+escapeHtml(p.marca||"")+'</td><td>'+escapeHtml((p.usadoEn||[]).join(", "))+'</td><td class="n">'+p.min+'</td><td class="n">'+p.max+'</td><td class="n"><b>'+p.stock+'</b></td><td class="n">'+(s!=="ok" ? Math.max(0,(Number(p.max)||0)-(Number(p.stock)||0)) : "")+'</td><td class="'+s+'">'+LBL[s]+'</td></tr>'; }).join("")+
+    '</tbody></table>';
+  imprimirReporte("Reporte de stock de repuestos", desc.length ? "Listado filtrado" : "Listado completo", cuerpo, "reporte_stock_"+todayISO());
 }
 
 function renderPreserveFocus(view){
@@ -3224,6 +3358,9 @@ document.addEventListener("click", function(e){
   else if(action==="hist-filter"){ window.__histEstado = act.dataset.key; viewHistorial(); }
   else if(action==="mov-filter"){ window.__movTipo = act.dataset.key; viewMovimientos(); }
   else if(action==="stock-filter"){ window.__stockFilter = act.dataset.key; viewStock(); }
+  else if(action==="stock-colf-clear"){ window.__stockCol = {}; viewStock(); }
+  else if(action==="part-movs"){ openPartMovs(act.dataset.id); }
+  else if(action==="print-stock"){ imprimirStock(); }
   else if(action==="edit-meter"){ openMeterModal(act.dataset.id); }
   else if(action==="import-meters"){ openImportMetersModal(); }
   else if(action==="import-easytrack"){ openEasytrackModal(); }
