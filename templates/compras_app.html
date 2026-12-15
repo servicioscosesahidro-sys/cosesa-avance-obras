@@ -454,7 +454,7 @@ function vSolicitudes(){
     [["solicitada","Solicitadas"],["aprobada","Aprobadas"],["rechazada","Rechazadas"],["todas","Todas"]].map(([k,t]) => '<button class="tab '+(filtroSol===k?"on":"")+'" data-fs="'+k+'">'+t+' ('+n(k)+')</button>').join("")+
     '</div><button class="btn p" id="nSol">+ Nueva solicitud</button></div>'+
     '<div class="card scroll" style="padding:6px 10px;">'+(lista.length ? '<table class="stack"><thead><tr><th>N°</th><th>Fecha</th><th>Solicitante</th><th>Centro de costos</th><th>Artículos</th><th>Estado</th><th>OC</th></tr></thead><tbody>'+
-      lista.map(s => '<tr class="click" data-sol="'+esc(s.id)+'"><td class="mono">'+esc(s.numero)+'</td><td>'+fFecha(s.fecha)+'</td><td>'+esc(s.solicitante)+'</td><td>'+esc(centroTxt(s.centroId))+'</td><td>'+esc((s.items||[]).map(i=>i.descripcion).slice(0,2).join(", "))+((s.items||[]).length>2?" y "+(s.items.length-2)+" más":"")+'</td><td>'+pillSol(s)+'</td><td class="mono">'+esc([...new Set((s.items||[]).map(i => { const o = ocDeItem(s, i); return o ? o.numero : null; }).filter(Boolean))].join(", "))+'</td></tr>').join("")+'</tbody></table>'
+      lista.map(s => '<tr class="click" data-sol="'+esc(s.id)+'"><td class="mono">'+esc(s.numero)+'</td><td>'+fFecha(s.fecha)+'</td><td>'+esc(s.solicitante)+(s.origen === "mantenimiento" ? ' <span class="pill" style="background:#e0f0fb;color:#0b5c8f" title="Pedida desde el stock de repuestos de Mantenimiento">🔧 Mantenimiento</span>' : '')+'</td><td>'+esc(centroTxt(s.centroId))+'</td><td>'+esc((s.items||[]).map(i=>i.descripcion).slice(0,2).join(", "))+((s.items||[]).length>2?" y "+(s.items.length-2)+" más":"")+'</td><td>'+pillSol(s)+'</td><td class="mono">'+esc([...new Set((s.items||[]).map(i => { const o = ocDeItem(s, i); return o ? o.numero : null; }).filter(Boolean))].join(", "))+'</td></tr>').join("")+'</tbody></table>'
       : '<div class="empty">No hay solicitudes en esta pestaña.</div>')+'</div>';
   wireTop();
   document.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => { filtroSol = b.dataset.fs; render(); });
@@ -579,7 +579,7 @@ function lineasEditor(items, conPrecio){
 function filaLinea(it, conPrecio){
   const a = S.m.articulos.find(x => x.id === it.articuloId);
   const txt = a ? (a.codigo?a.codigo+" · ":"")+a.descripcion : (it.descripcion||"");
-  return '<tr data-l="'+esc(it.lid||uid("l"))+'" data-dist="'+esc(JSON.stringify(it.dist||[]))+'" data-orig="'+esc(it.origen ? JSON.stringify(it.origen) : "")+'"><td><input class="lArt" list="artL" value="'+esc(txt)+'" placeholder="Código o descripción del artículo">'+
+  return '<tr data-l="'+esc(it.lid||uid("l"))+'" data-dist="'+esc(JSON.stringify(it.dist||[]))+'" data-orig="'+esc(it.origen ? JSON.stringify(it.origen) : "")+'"'+(it.partId ? ' data-part="'+esc(it.partId)+'"' : '')+'><td><input class="lArt" list="artL" value="'+esc(txt)+'" placeholder="Código o descripción del artículo">'+
     (conPrecio ? '<input class="lObs" value="'+esc(it.obs||"")+'" placeholder="Observación del ítem (opcional)" style="margin-top:5px;font-size:13px;padding:5px 8px">' : '')+'</td>'+
     '<td><input class="lCant" inputmode="decimal" value="'+esc(it.cantidad ?? "")+'" style="text-align:right"></td>'+
     '<td><input class="lUn" value="'+esc(it.unidad || (a&&a.unidad) || "")+'" placeholder="un"></td>'+
@@ -645,6 +645,7 @@ function leerLineas(conPrecio){
     const it = { lid: tr.dataset.l, origen, articuloId: a ? a.id : null, codigo: a ? (a.codigo||"") : "", descripcion: a ? a.descripcion : v,
       cantidad: numIn(tr.querySelector(".lCant").value), unidad: tr.querySelector(".lUn").value.trim() || (a&&a.unidad) || "un" };
     it.obs = tr.querySelector(".lObs") ? tr.querySelector(".lObs").value.trim() : "";
+    if(tr.dataset.part) it.partId = tr.dataset.part;
     if(conPrecio){ it.precio = numIn(tr.querySelector(".lPre").value); try{ it.dist = JSON.parse(tr.dataset.dist || "[]"); }catch(e){ it.dist = []; } const cc = tr.querySelector(".lCC"); it.centroId = cc ? cc.value : ""; }
     out.push(it);
   });
@@ -656,7 +657,7 @@ function formSolicitud(id){
   if(id && !s){ ir("solicitudes"); return; }
   const editable = !s || s.estado !== "aprobada" || !s.ocNumero;
   const bloqueada = s && s.estado === "aprobada";
-  $("#view").innerHTML = '<div data-editando="1"></div><div class="row" style="margin-bottom:12px;"><button class="btn s" id="volver">← Solicitudes</button>'+(s ? '<span class="mono">'+esc(s.numero)+'</span> '+pillSol(s) : '<b>Nueva solicitud de compra</b>')+'</div>'+
+  $("#view").innerHTML = '<div data-editando="1"></div><div class="row" style="margin-bottom:12px;"><button class="btn s" id="volver">← Solicitudes</button>'+(s ? '<span class="mono">'+esc(s.numero)+'</span> '+pillSol(s)+(s.origen === "mantenimiento" ? ' <span class="pill" style="background:#e0f0fb;color:#0b5c8f">🔧 Pedida desde Mantenimiento</span>' : '') : '<b>Nueva solicitud de compra</b>')+'</div>'+
     (s && s.estado !== "solicitada" ? '<div class="banner '+(s.estado==="aprobada"?"ok":"bad")+'">'+(s.estado==="aprobada" ? 'Aprobada por <b>'+esc(s.decision.nombre)+'</b> ('+esc(s.decision.iniciales)+') el '+esc(s.decision.fecha) : 'Rechazada por <b>'+esc(s.decision.nombre)+'</b> el '+esc(s.decision.fecha))+(s.decision.comentario ? ' · '+esc(s.decision.comentario) : '')+(s.ocNumero ? ' · Generó la <b>'+esc(s.ocNumero)+'</b>' : '')+'</div>' : '')+
     '<div class="card"><div class="grid">'+
       '<div><label class="f">Solicitante</label><input id="sSolicitante" value="'+esc(s ? s.solicitante : quien())+'"></div>'+

@@ -131,7 +131,7 @@ def init_app(app, h):
             "version": row["version"] if row else 0,
             "actualizado_por": row["actualizado_por"] if row else None,
             "usuario": {"nombre": _usuario_txt(user), "username": user["username"], "admin": _puede_admin(user),
-                        "permisos": _permisos(user)},
+                        "permisos": _permisos(user) + [k for k in ("mant_compras", "ver_compras") if h.puede(k, user)]},
             "urls": {"inicio": url_for("plataforma_inicio"), "logout": url_for("logout")},
         })
 

@@ -600,6 +600,7 @@ MODULOS_PERMISOS = [
          ("Repuestos", [
              ("mant_stock", "Mover stock de repuestos (ingresos por remito y ajustes)", False),
              ("mant_repuestos", "Editar el catálogo de repuestos y consumibles", False),
+             ("mant_compras", "Generar solicitudes de compra de repuestos bajo el stock mínimo", False),
          ]),
          ("Configuración", [
              ("mant_alertas", "Configurar alertas por mail", False),
@@ -706,6 +707,7 @@ ENDPOINT_PERMISO = {
     "mantenimiento_api_solicitud_estado": "ver_mantenimiento",
     "mantenimiento_easytrack_leer": "mant_horas", "mantenimiento_easytrack_estado": "ver_mantenimiento",
     "mantenimiento_easytrack_sincronizar": "mant_horas",
+    "compras_desde_mant_opciones": "mant_compras", "compras_desde_mant_crear": "mant_compras",
     # Módulo Compras (compras_app.py)
     "compras_app": "ver_compras", "compras_api_datos": "ver_compras", "compras_api_guardar": "ver_compras",
     "compras_api_borrar": "ver_compras", "compras_api_numero": "comp_oc",

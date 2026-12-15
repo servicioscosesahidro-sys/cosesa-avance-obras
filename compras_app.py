@@ -524,3 +524,146 @@ def init_app(app, h):
             return jsonify({"ok": True})
         finally:
             db.close()
+
+    # ------------------------------------------- solicitudes desde Mantenimiento
+    # Desde el stock de repuestos de Mantenimiento se piden los que están bajo el mínimo.
+    # La solicitud queda en Compras como cualquier otra (estado "solicitada").
+    def _maestro(db, tipo):
+        out = []
+        for r in db.execute("SELECT data FROM compras_docs WHERE col = 'maestros' AND id LIKE ? AND borrado = 0 ORDER BY id",
+                            (tipo + "-%",)):
+            try:
+                out += json.loads(r["data"]).get("items") or []
+            except ValueError:
+                pass
+        return out
+
+    def _norm(v):
+        import unicodedata
+        v = unicodedata.normalize("NFD", str(v or "").lower())
+        return re.sub(r"\s+", " ", "".join(c for c in v if unicodedata.category(c) != "Mn")).strip()
+
+    def _solicitudes(db):
+        out = []
+        for r in db.execute("SELECT data FROM compras_docs WHERE col = 'solicitudes' AND borrado = 0"):
+            try:
+                out.append(json.loads(r["data"]))
+            except ValueError:
+                pass
+        return out
+
+    def _pedidos_pendientes(db):
+        """partId de Mantenimiento -> solicitudes abiertas que lo piden (sin recibir todavía)."""
+        ocs = {}
+        for r in db.execute("SELECT id, data FROM compras_docs WHERE col = 'ordenes' AND borrado = 0"):
+            try:
+                ocs[r["id"]] = json.loads(r["data"])
+            except ValueError:
+                pass
+        res = {}
+        for s in _solicitudes(db):
+            if s.get("estado") not in ("solicitada", "aprobada"):
+                continue
+            for it in s.get("items") or []:
+                pid = it.get("partId")
+                if not pid:
+                    continue
+                oc = ocs.get((it.get("oc") or {}).get("id")) if it.get("oc") else None
+                if oc and oc.get("estado") == "cerrada":
+                    continue
+                res.setdefault(pid, []).append({"numero": s.get("numero"), "estado": s.get("estado"),
+                                                "cantidad": it.get("cantidad"), "oc": (oc or {}).get("numero") if oc and oc.get("estado") != "anulada" else None})
+        return res
+
+    @app.route("/mantenimiento/api/compras/opciones")
+    @h.cosesa_required
+    def compras_desde_mant_opciones():
+        user = h.get_current_user()
+        if not h.puede("mant_compras", user):
+            return _err("No tenés permiso para pedir compras desde Mantenimiento.", 403)
+        db = get_db()
+        try:
+            inactivo = lambda c: _norm(c.get("activo")) in ("no", "false", "0", "inactivo", "n")
+            centros = [{"id": c.get("id"), "nombre": ((c.get("codigo") + " · ") if c.get("codigo") else "") + (c.get("nombre") or "")}
+                       for c in _maestro(db, "centros") if c.get("id") and not inactivo(c)]
+            depositos = [{"id": d.get("id"), "centroId": d.get("centroId") or "",
+                          "nombre": ((d.get("codigo") + " · ") if d.get("codigo") else "") + (d.get("nombre") or "")}
+                         for d in _maestro(db, "depositos") if d.get("id") and not d.get("cerrado") and not d.get("unificadoEn")]
+            return jsonify({"ok": True, "centros": centros, "depositos": depositos, "pendientes": _pedidos_pendientes(db),
+                            "verCompras": h.puede("ver_compras", user), "solicitante": _nombre(user)})
+        finally:
+            db.close()
+
+    @app.route("/mantenimiento/api/compras/solicitud", methods=["POST"])
+    @h.cosesa_required
+    def compras_desde_mant_crear():
+        user = h.get_current_user()
+        if not h.puede("mant_compras", user):
+            return _err("No tenés permiso para pedir compras desde Mantenimiento.", 403)
+        body = request.get_json(silent=True) or {}
+        lineas = body.get("items") or []
+        if not isinstance(lineas, list) or not lineas or len(lineas) > 200:
+            return _err("Elegí al menos un repuesto.")
+        db = get_db()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            articulos = _maestro(db, "articulos")
+            por_cod = {_norm(a.get("codigo")): a for a in articulos if a.get("codigo")}
+            por_desc = {_norm(a.get("descripcion")): a for a in articulos if a.get("descripcion")}
+            items = []
+            for i, l in enumerate(lineas):
+                try:
+                    cant = float(l.get("cantidad"))
+                except (TypeError, ValueError):
+                    cant = 0
+                nombre = str(l.get("nombre") or "").strip()[:200]
+                if cant <= 0 or not nombre:
+                    db.rollback()
+                    return _err("Revisá las cantidades: todas tienen que ser mayores a cero.")
+                vacio = lambda v: "" if str(v or "").strip() in ("—", "–", "-", "s/c", "S/C") else str(v or "").strip()
+                codigo = vacio(l.get("codigo"))[:80]
+                marca = vacio(l.get("marca"))[:80]
+                desc = nombre + (" " + marca if marca and _norm(marca) not in _norm(nombre) else "")
+                desc_cod = desc + (" (" + codigo + ")" if codigo else "")
+                a = (por_cod.get(_norm(codigo)) if codigo else None) or por_desc.get(_norm(desc)) or por_desc.get(_norm(nombre))
+                stock_txt = "Stock %s · mín. %s · máx. %s" % (l.get("stock"), l.get("min"), l.get("max"))
+                usado = ", ".join(str(x) for x in (l.get("usadoEn") or [])[:6])
+                items.append({
+                    "lid": "l%d%s" % (i, uuid.uuid4().hex[:5]), "origen": None,
+                    "articuloId": a.get("id") if a else None,
+                    "codigo": (a.get("codigo") if a else codigo) or "",
+                    "descripcion": (a.get("descripcion") if a else desc_cod),
+                    "cantidad": int(cant) if cant == int(cant) else cant,
+                    "unidad": (a.get("unidad") if a else "") or "un",
+                    "obs": stock_txt + (" · Usado en " + usado if usado else ""),
+                    "partId": str(l.get("partId") or "")[:60],
+                })
+            sols = _solicitudes(db)
+            n = max([int(re.sub(r"\D", "", str(s.get("numero") or "")) or 0) for s in sols] + [0]) + 1
+            from datetime import datetime
+            try:
+                from zoneinfo import ZoneInfo
+                ahora = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires"))
+            except Exception:
+                ahora = datetime.now()
+            prio = body.get("prioridad") if body.get("prioridad") in ("Normal", "Urgente", "Baja") else "Normal"
+            did = "s" + uuid.uuid4().hex[:14]
+            obs = str(body.get("obs") or "").strip()[:2000]
+            doc = {
+                "id": did, "numero": "SC-%04d" % n, "estado": "solicitada",
+                "creada": ahora.strftime("%Y-%m-%d %H:%M"), "creadaPor": _nombre(user),
+                "solicitante": _nombre(user), "fecha": ahora.strftime("%Y-%m-%d"),
+                "necesita": str(body.get("necesita") or "")[:10], "prioridad": prio,
+                "centroId": str(body.get("centroId") or "")[:80], "depositoId": str(body.get("depositoId") or "")[:80],
+                "proveedorId": "", "items": items, "origen": "mantenimiento",
+                "obs": ("Pedido desde Mantenimiento: repuestos bajo el stock mínimo." + ("\n" + obs if obs else "")),
+                "log": [{"fecha": ahora.strftime("%Y-%m-%d %H:%M"), "por": _nombre(user),
+                         "accion": "Creó la solicitud desde el stock de Mantenimiento"}],
+            }
+            seq = _nuevo_seq(db)
+            db.execute("INSERT INTO compras_docs (col, id, data, version, seq, actualizado_por) VALUES ('solicitudes', ?, ?, 1, ?, ?)",
+                       (did, json.dumps(doc, ensure_ascii=False), seq, _nombre(user)))
+            db.commit()
+            return jsonify({"ok": True, "numero": doc["numero"], "id": did, "pendientes": _pedidos_pendientes(db)})
+        finally:
+            db.close()
