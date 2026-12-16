@@ -193,8 +193,8 @@ const MAESTROS = {
   compradores: { titulo:"Compradores", campos:[["nombre","Nombre"],["siglas","Siglas (CG, JS…)"],["email","Email"]],
     sin:{nombre:["nombre","comprador","apellido y nombre","nombre y apellido"],siglas:["siglas","sigla","iniciales"],email:["email","mail","correo","e-mail"]},
     clave:"nombre", req:"nombre" },
-  aprobadores: { titulo:"Quién aprueba", campos:[["nombre","Nombre"],["iniciales","Siglas (GV, CG…)"]],
-    sin:{nombre:["nombre","aprobador","apellido y nombre","nombre y apellido"],iniciales:["siglas","iniciales","sigla"]},
+  aprobadores: { titulo:"Quién aprueba", campos:[["nombre","Nombre"],["iniciales","Siglas (GV, CG…)"],["email","Mail para avisos de OC"]],
+    sin:{nombre:["nombre","aprobador","apellido y nombre","nombre y apellido"],iniciales:["siglas","iniciales","sigla"],email:["mail","email","correo"]},
     clave:"nombre", req:"nombre" },
   formasPago: { titulo:"Formas de pago", campos:[["nombre","Nombre"],["detalle","Detalle"]],
     sin:{nombre:["nombre","forma de pago","forma","condicion de pago"],detalle:["detalle","descripcion","observaciones","plazo"]},
@@ -288,6 +288,8 @@ function iniciarDatos(){
 let vista = (location.hash||"").slice(1) || "ordenes";
 let sub = null; // { tipo:"oc"|"sol"|"ocform"|"solform", id, modo }
 try{ const sv = JSON.parse(sessionStorage.getItem("compras_sub")||"null"); if(sv) sub = sv; }catch(e){}
+/* Link del mail de aviso: /compras?oc=ID abre esa OC */
+try{ const qo = new URLSearchParams(location.search).get("oc"); if(qo){ vista = "ordenes"; sub = { tipo:"oc", id: qo }; sessionStorage.setItem("compras_sub", JSON.stringify(sub)); history.replaceState(null, "", location.pathname+"#ordenes"); } }catch(e){}
 function ir(v, s){ vista = v; sub = s || null; try{ sessionStorage.setItem("compras_sub", JSON.stringify(sub)); }catch(e){} if(location.hash.slice(1) !== v){ try{ history.replaceState(null, "", "#"+v); }catch(e){} } $("#side").classList.remove("open"); render(true); window.scrollTo(0,0); }
 document.querySelectorAll("aside a[data-v]").forEach(a => a.onclick = () => a.dataset.v === "nueva" ? ir("ordenes", {tipo:"ocform"}) : ir(a.dataset.v));
 window.addEventListener("hashchange", () => { const v = location.hash.slice(1); if(v && v !== vista){ vista = v; sub = null; render(); } });

@@ -364,6 +364,9 @@ def login_required(role=None):
         def wrapped(*args, **kwargs):
             user = get_current_user()
             if user is None:
+                # Después de iniciar sesión vuelve a la página pedida (ej. el link del mail de una OC)
+                if request.method == "GET" and not request.path.startswith(("/static", "/login")) and "/api/" not in request.path:
+                    return redirect(url_for("login", next=request.full_path.rstrip("?")))
                 return redirect(url_for("login"))
             if allowed_roles and user["rol"] not in allowed_roles:
                 abort(403)
@@ -1296,6 +1299,9 @@ def login():
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
             session["user_id"] = user["id"]
+            nxt = request.args.get("next", "")
+            if user["rol"] in COSESA_ROLES and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
+                return redirect(nxt)
             return redirect(url_for("plataforma_inicio") if user["rol"] in COSESA_ROLES else url_for("cliente_dashboard"))
         flash("Usuario o contraseña incorrectos.", "error")
     return render_template("login.html")

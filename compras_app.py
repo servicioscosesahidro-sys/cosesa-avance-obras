@@ -28,6 +28,7 @@ import os
 import re
 import smtplib
 import ssl
+import threading
 import uuid
 from email.message import EmailMessage
 
@@ -304,6 +305,12 @@ def init_app(app, h):
                 db.execute("INSERT INTO compras_docs (col, id, data, version, seq, actualizado_por) VALUES (?, ?, ?, 1, ?, ?)",
                            (col, did, texto, seq, _nombre(user)))
             db.commit()
+            # Aviso por mail a los que aprueban: OC nueva sin aprobar, o que perdió la aprobación al editarla
+            if col == "ordenes" and data.get("estado") == "abierta" and not data.get("aprobacion"):
+                nueva = not (row and not row["borrado"])
+                perdio = bool(viejo.get("aprobacion"))
+                if nueva or perdio:
+                    _avisar_aprobadores(data, request.host_url, _nombre(user), "nueva" if nueva else "editada")
             return jsonify({"ok": True, "v": actual + 1, "seq": seq, "data": data})
         finally:
             db.close()
@@ -435,6 +442,104 @@ def init_app(app, h):
         if not os.path.isfile(ruta):
             abort(404)
         return send_file(ruta, mimetype=EXT_ADJUNTOS["." + aid.rsplit(".", 1)[1]], max_age=3600)
+
+    # ------------------------------------------ aviso por mail: OC para aprobar
+    def _mails_aprobadores(db):
+        """Mail de cada persona de 'Quién aprueba'. Si no tiene, se usa el de la misma persona en 'Compradores'."""
+        maes = {}
+        for r in db.execute("SELECT id, data FROM compras_docs WHERE col = 'maestros' AND borrado = 0 "
+                            "AND (id LIKE 'aprobadores-%' OR id LIKE 'compradores-%')"):
+            try:
+                maes.setdefault(r["id"].split("-")[0], []).extend(json.loads(r["data"]).get("items") or [])
+            except ValueError:
+                pass
+        norm = lambda v: re.sub(r"\s+", " ", str(v or "").strip().lower())
+        comp = maes.get("compradores", [])
+        out = []
+        for a in maes.get("aprobadores", []):
+            if a.get("inactivo"):
+                continue
+            m = (a.get("email") or "").strip()
+            if not m:
+                c = next((c for c in comp if c.get("email") and ((a.get("usuario") and c.get("usuario") == a.get("usuario"))
+                                                                 or norm(c.get("nombre")) == norm(a.get("nombre")))), None)
+                m = (c or {}).get("email", "").strip()
+            if _mail_valido(m) and m.lower() not in [x.lower() for x in out]:
+                out.append(m)
+        return out, maes
+
+    def _mandar_mail(cfg, msg):
+        if cfg["ssl"] or cfg["port"] == 465:
+            with smtplib.SMTP_SSL(cfg["host"], cfg["port"], context=ssl.create_default_context(), timeout=40) as s_:
+                s_.login(cfg["user"], cfg["password"])
+                s_.send_message(msg)
+        else:
+            with smtplib.SMTP(cfg["host"], cfg["port"], timeout=40) as s_:
+                s_.starttls(context=ssl.create_default_context())
+                s_.login(cfg["user"], cfg["password"])
+                s_.send_message(msg)
+
+    def _avisar_aprobadores(oc, base_url, quien, motivo):
+        cfg = _smtp_config()
+        if cfg is None:
+            return
+        oc = json.loads(json.dumps(oc))
+
+        def tarea():
+            db = get_db()
+            try:
+                para, maes = _mails_aprobadores(db)
+                prov_nombre = ""
+                for r in db.execute("SELECT data FROM compras_docs WHERE col = 'maestros' AND id LIKE 'proveedores-%' AND borrado = 0"):
+                    for it in json.loads(r["data"]).get("items") or []:
+                        if it.get("id") == oc.get("proveedorId"):
+                            prov_nombre = it.get("razon") or ""
+                centros = {}
+                for r in db.execute("SELECT data FROM compras_docs WHERE col = 'maestros' AND id LIKE 'centros-%' AND borrado = 0"):
+                    for it in json.loads(r["data"]).get("items") or []:
+                        centros[it.get("id")] = ((it.get("codigo") + " · ") if it.get("codigo") else "") + (it.get("nombre") or "")
+            finally:
+                db.close()
+            if not para:
+                app.logger.warning("Aviso de OC %s: nadie de 'Quién aprueba' tiene mail cargado", oc.get("numero"))
+                return
+            sub = 0.0
+            for l in oc.get("items") or []:
+                try:
+                    sub += float(l.get("cantidad") or 0) * float(l.get("precio") or 0)
+                except (TypeError, ValueError):
+                    pass
+            try:
+                iva = float(oc.get("iva") or 0)
+            except (TypeError, ValueError):
+                iva = 0.0
+            mon = "US$" if oc.get("moneda") == "USD" else "$"
+            fmt = lambda n: mon + " " + f"{n:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            numero = oc.get("numero") or oc.get("id")
+            link = base_url.rstrip("/") + "/compras?oc=" + str(oc.get("id"))
+            lineas = "\n".join(f"  · {l.get('cantidad')} {l.get('unidad') or ''} {l.get('descripcion') or ''}".rstrip()
+                               for l in (oc.get("items") or [])[:15])
+            if len(oc.get("items") or []) > 15:
+                lineas += f"\n  · … y {len(oc['items']) - 15} artículos más"
+            msg = EmailMessage()
+            msg["Subject"] = (f"OC {numero} para aprobar" if motivo == "nueva" else f"OC {numero} modificada: hay que aprobarla de nuevo") + \
+                             (f" · {prov_nombre}" if prov_nombre else "")
+            msg["From"] = cfg["from"]
+            msg["To"] = ", ".join(para)
+            msg.set_content(
+                ("Hay una orden de compra nueva esperando tu aprobación." if motivo == "nueva"
+                 else "Se modificó una orden de compra que ya estaba aprobada y hay que aprobarla de nuevo.") + "\n\n"
+                f"OC: {numero}\nProveedor: {prov_nombre or '—'}\nCentro de costos: {centros.get(oc.get('centroId'), '—')}\n"
+                f"Total sin IVA: {fmt(sub)}\nTotal con IVA: {fmt(sub * (1 + iva / 100))}\n"
+                f"Cargada por: {quien}\n\nArtículos:\n{lineas}\n\n"
+                f"Para verla y aprobarla entrá acá:\n{link}\n\n"
+                "— Plataforma COSESA (aviso automático, no respondas este mail)")
+            try:
+                _mandar_mail(cfg, msg)
+            except Exception as e:   # el aviso no debe frenar la carga de la OC
+                app.logger.warning("No se pudo mandar el aviso de la OC %s: %s", numero, e)
+
+        threading.Thread(target=tarea, daemon=True).start()
 
     # ------------------------------------------------------------ enviar la OC por mail
     def _smtp_config():
