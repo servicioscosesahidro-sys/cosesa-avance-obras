@@ -396,12 +396,19 @@ function imputaciones(o, base){
   const recs = o.recepciones || [];
   // Solo se imputa lo recibido con remito o factura. (Las OC de ejemplo, que no tienen remitos, se toman completas a la fecha de cierre)
   if(!recs.length){ if(o.ejemplo && o.estado === "cerrada") todo(String((o.cierre && o.cierre.fecha) || o.fecha).slice(0,10)); return out; }
-  recs.forEach(r => { const dist = r.dist || Object.fromEntries(Object.entries(r.cantidades||{}).map(([lid,v]) => [lid, {[o.depositoId]: v}]));
+  recs.forEach(r => {
+    if(r.reparto){   // el remito dice a qué centro de costos va cada cantidad (aunque quede guardada en otro depósito)
+      Object.entries(r.reparto).forEach(([lid, filas]) => { const l = its.find(i => i.lid === lid); if(!l) return;
+        filas.forEach(f => out.push({ centroId: f.c || centroDeParte(o, l, f.d), monto: Number(f.q||0) * pr(l), fecha: r.fecha || o.fecha })); });
+      return;
+    }
+    const dist = r.dist || Object.fromEntries(Object.entries(r.cantidades||{}).map(([lid,v]) => [lid, {[o.depositoId]: v}]));
     Object.entries(dist).forEach(([lid, deps]) => { const l = its.find(i => i.lid === lid); if(!l) return;
       Object.entries(deps).forEach(([dep, q]) => out.push({ centroId: centroDeParte(o, l, dep), monto: Number(q||0) * pr(l), fecha: r.fecha || o.fecha })); }); });
   return out;
 }
-const centrosDeOc = o => { const c = []; (o.items||[]).forEach(l => repartoDe(l, o).forEach(d => { const k = centroDeParte(o, l, d.depositoId); if(k && !c.includes(k)) c.push(k); })); if(!c.length && o.centroId) c.push(o.centroId); return c; };
+const centrosDeOc = o => { const c = []; (o.items||[]).forEach(l => repartoDe(l, o).forEach(d => { const k = centroDeParte(o, l, d.depositoId); if(k && !c.includes(k)) c.push(k); }));
+  (o.recepciones||[]).forEach(r => Object.values(r.reparto||{}).forEach(fs => fs.forEach(f => { if(f.c && !c.includes(f.c)) c.push(f.c); }))); if(!c.length && o.centroId) c.push(o.centroId); return c; };
 const ccCod = id => { const c = centro(id); return c ? (c.codigo || c.nombre) : "—"; };
 const centrosTxtOc = o => { const c = centrosDeOc(o); return c.length > 1 ? "Varios: "+c.map(ccCod).join("; ") : centroTxt(c[0] || o.centroId); };
 const abrevDeps = it => (it.dist && it.dist.length > 1) ? "(Dep. "+it.dist.map(d => depCod(d.depositoId)).join("; ")+")" : "";
@@ -986,7 +993,8 @@ function detalleOc(id, modo){
     (o.notas ? '<div class="card"><span class="hint">Anotaciones</span><div style="white-space:pre-wrap">'+esc(o.notas)+'</div></div>' : '')+
     '<div class="card"><h2>Remitos y facturas recibidos</h2>'+((o.recepciones||[]).length ? '<table class="stack"><thead><tr><th>Tipo</th><th>Número</th><th>Fecha</th><th>Recibió</th><th>Observaciones</th></tr></thead><tbody>'+
       o.recepciones.map(r => '<tr><td>'+(r.tipo==="factura"?"Factura":"Remito")+'</td><td class="mono">'+esc(r.numero)+'</td><td>'+fFecha(r.fecha)+'</td><td>'+esc(r.recibio)+'</td><td>'+esc(r.obs||"")+
-        (r.evaluacion && r.evaluacion.critico ? '<div><span class="pill '+claseEval(r.evaluacion.estado)+'">'+esc(r.evaluacion.estado)+' · '+String(r.evaluacion.puntaje).replace(".",",")+'</span></div>' : '')+'</td></tr>').join("")+'</tbody></table>' : '<p class="hint">Todavía no se cargó ningún remito ni factura.</p>')+'</div>'+
+        (r.evaluacion && r.evaluacion.critico ? '<div><span class="pill '+claseEval(r.evaluacion.estado)+'">'+esc(r.evaluacion.estado)+' · '+String(r.evaluacion.puntaje).replace(".",",")+'</span></div>' : '')+
+        (r.reparto ? '<div class="hint" style="margin-top:4px"><b>Costos repartidos:</b> '+Object.entries(r.reparto).map(([lid, fs]) => { const it = (o.items||[]).find(i => i.lid === lid); return esc(it ? it.descripcion : "?")+': '+fs.map(f => qty(f.q)+' → '+esc(ccCod(f.c))+' (guardado en '+esc(depCod(f.d))+')').join(", "); }).join(" · ")+'</div>' : '')+'</td></tr>').join("")+'</tbody></table>' : '<p class="hint">Todavía no se cargó ningún remito ni factura.</p>')+'</div>'+
     '<div class="card"><div class="row sp"><h2 style="margin:0">Documentos adjuntos</h2>'+(o.estado !== "anulada" && modo !== "dep" ? '<label class="btn s" id="adjBtn" style="cursor:pointer">+ Adjuntar PDF o imagen<input type="file" id="adjFile" accept=".pdf,.jpg,.jpeg,.png" style="display:none"></label>' : '')+'</div>'+
       ((o.adjuntos||[]).length ? '<table style="margin-top:8px"><tbody>'+o.adjuntos.map(a => '<tr><td><a href="'+API+'/adjuntos/'+esc(a.id)+'" target="_blank">'+esc(a.nombre)+'</a> <span class="hint">· '+Math.max(1, Math.round((a.tam||0)/1024))+' KB · '+esc(a.por||"")+'</span></td>'+(o.estado !== "anulada" && modo !== "dep" ? '<td style="text-align:right"><button class="btn s d" data-adjdel="'+esc(a.id)+'">Quitar</button></td>' : '')+'</tr>').join("")+'</tbody></table><p class="hint" style="margin:6px 0 0">Se agregan al final del PDF de la OC.</p>'
         : '<p class="hint" style="margin:8px 0 0">Sin adjuntos. Lo que adjuntes (PDF o imagen) sale al final del PDF de la OC.</p>')+
@@ -1064,19 +1072,33 @@ function recibidoPorDeposito(o){
   });
   return out;
 }
+/* Una fila del remito: cantidad que se recibe, depósito donde se guarda y centro de costos que la paga */
+function filaRemito(o, it, dep, plan, ya, valor, dividida){
+  const def = centroDeParte(o, it, dep);
+  return '<tr class="rFila" data-l="'+esc(it.lid)+'" data-d="'+esc(dep||"")+'">'+
+    '<td style="padding-left:22px">'+(dividida
+      ? '<div class="row" style="gap:6px;flex-wrap:nowrap"><span class="hint">↳</span><select class="rDepSel" style="font-size:13px;padding:5px 8px;max-width:260px">'+depsActivos().map(d => '<option value="'+esc(d.id)+'" '+(d.id===dep?"selected":"")+'>'+esc(depTxt(d))+'</option>').join("")+'</select><button class="btn s d rQuitar" type="button" title="Quitar esta parte">✕</button></div>'
+      : esc(nombreDe("depositos", dep))+' <button class="btn s rDiv" type="button" style="margin-left:6px;padding:2px 8px" title="Separar esta cantidad en partes con distinto centro de costos o depósito">✂ Dividir</button>')+'</td>'+
+    '<td><select class="rCC" data-def="'+esc(def)+'" style="font-size:13px;padding:5px 8px;max-width:240px"><option value="">Elegí…</option>'+
+      S.m.centros.filter(c => !c.inactivo || c.id === def).map(c => '<option value="'+esc(c.id)+'" '+(c.id===def?"selected":"")+'>'+esc((c.codigo?c.codigo+" · ":"")+c.nombre)+'</option>').join("")+'</select></td>'+
+    '<td class="n">'+plan+'</td><td class="n">'+ya+'</td><td><input class="rq" inputmode="decimal" value="'+valor+'" style="text-align:right"></td></tr>';
+}
 function modalRemito(o, recib){
   const recDep = recibidoPorDeposito(o);
   const m = modal('<h3>Cargar remito o factura · '+esc(o.numero)+'</h3><p class="hint">Es el documento que entrega el proveedor con el material. Si no hay remito, cargá la factura.</p>'+
     '<div class="radio"><label><input type="radio" name="rt" value="remito" checked> Remito</label><label><input type="radio" name="rt" value="factura"> Factura</label></div>'+
     '<div class="grid" style="margin-top:12px"><div><label class="f">Número</label><input id="rNum" placeholder="0001-00012345"></div><div><label class="f">Fecha</label><input type="date" id="rFecha" value="'+hoy()+'"></div><div><label class="f">Recibió</label><input id="rRec" value="'+esc(quien())+'"></div></div>'+
-'<h4 style="margin:14px 0 2px">Cantidades recibidas por depósito</h4><p class="hint" style="margin:0 0 6px">Viene cargado con lo pendiente de cada depósito. Si llegó un parcial, corregí las cantidades y repartilas a mano entre los depósitos.</p>'+
-    '<div class="scroll"><table><thead><tr><th>Artículo / depósito</th><th class="n">Pedido</th><th class="n">Ya recibido</th><th class="n" style="width:120px">Recibe ahora</th></tr></thead><tbody>'+
+'<div class="card" style="margin:14px 0 0;padding:12px 14px;background:var(--muted)"><b>¿Todas las cantidades van a los centros de costos de sus depósitos?</b>'+
+      '<div class="radio" style="margin-top:6px"><label><input type="radio" name="rModo" value="si" checked> Sí</label><label><input type="radio" name="rModo" value="no"> No, quiero repartir los costos entre centros de costos</label></div>'+
+      '<p class="hint" id="rModoHint" style="margin:6px 0 0">Cada cantidad se imputa al centro de costos que corresponde a su depósito.</p></div>'+
+    '<h4 style="margin:14px 0 2px">Cantidades recibidas</h4><p class="hint" style="margin:0 0 6px">Viene cargado con lo pendiente de cada depósito. Si llegó un parcial, corregí las cantidades. Con <b>✂ Dividir</b> separás una cantidad en partes, cada una con su centro de costos y su depósito.</p>'+
+    '<div class="scroll"><table><thead><tr><th>Artículo / depósito donde se guarda</th><th class="rCCcol">Centro de costos (paga)</th><th class="n">Pedido</th><th class="n">Ya recibido</th><th class="n" style="width:120px">Recibe ahora</th></tr></thead><tbody>'+
       (o.items||[]).map(i => { const rd = recDep[i.lid] || {};
         const deps = repartoDe(i, o).map(d => d.depositoId); Object.keys(rd).forEach(dep => { if(!deps.includes(dep)) deps.push(dep); });
-        return '<tr><td colspan="4" style="background:var(--muted);font-weight:700">'+esc(i.descripcion)+' <span class="hint">· pedido '+qty(i.cantidad)+' '+esc(i.unidad)+' · recibido '+qty(recib[i.lid]||0)+'</span></td></tr>'+
+        return '<tr><td colspan="5" style="background:var(--muted);font-weight:700">'+esc(i.descripcion)+' <span class="hint">· pedido '+qty(i.cantidad)+' '+esc(i.unidad)+' · recibido '+qty(recib[i.lid]||0)+'</span></td></tr>'+
           deps.map(dep => { const plan = (repartoDe(i, o).find(d => d.depositoId === dep) || {}).cantidad || 0, ya = rd[dep] || 0, pend = Math.max(0, plan - ya);
-            return '<tr><td style="padding-left:22px">'+esc(nombreDe("depositos", dep))+'</td><td class="n">'+qty(plan)+'</td><td class="n">'+qty(ya)+'</td><td><input class="rq" data-l="'+esc(i.lid)+'" data-d="'+esc(dep)+'" inputmode="decimal" value="'+pend+'" style="text-align:right"></td></tr>'; }).join("")+
-          '<tr><td style="padding-left:22px" colspan="3"><select class="rOtro" data-l="'+esc(i.lid)+'" style="max-width:280px;font-size:13px;padding:5px 8px"><option value="">+ Otro depósito…</option>'+depsActivos().filter(d => !deps.includes(d.id)).map(d => '<option value="'+esc(d.id)+'">'+esc(depTxt(d))+'</option>').join("")+'</select></td><td></td></tr>';
+            return filaRemito(o, i, dep, qty(plan), qty(ya), pend, false); }).join("")+
+          '<tr><td style="padding-left:22px" colspan="4"><select class="rOtro" data-l="'+esc(i.lid)+'" style="max-width:280px;font-size:13px;padding:5px 8px"><option value="">+ Otro depósito…</option>'+depsActivos().filter(d => !deps.includes(d.id)).map(d => '<option value="'+esc(d.id)+'">'+esc(depTxt(d))+'</option>').join("")+'</select></td><td></td></tr>';
       }).join("")+
     '</tbody></table></div><label class="f" style="margin-top:10px">Observaciones</label><textarea id="rObs"></textarea>'+
     '<div class="card" style="margin:14px 0 0;padding:12px 14px;background:var(--muted)"><b>¿Es un proveedor crítico?</b> <span class="hint">· '+esc(provTxt(o.proveedorId))+'</span>'+
@@ -1091,19 +1113,42 @@ function modalRemito(o, recib){
   m.querySelectorAll("input[name=rCrit]").forEach(r => r.onchange = () => { m.querySelector("#rEnc").style.display = r.value === "si" && r.checked ? "block" : "none"; });
   m.querySelectorAll("#rEnc input").forEach(r => r.onchange = pintarRes);
   m.querySelector("#mNo").onclick = cerrarModal;
+  const modoNo = () => m.querySelector("input[name=rModo]:checked").value === "no";
+  const pintarModo = () => { const no = modoNo();
+    m.querySelectorAll(".rCC").forEach(sel => { sel.disabled = !no; if(!no) sel.value = sel.dataset.def || ""; });
+    m.querySelectorAll(".rDiv").forEach(b => b.style.display = no ? "" : "none");
+    m.querySelector("#rModoHint").innerHTML = no ? "Elegí en cada fila a qué centro de costos se imputa esa cantidad. El depósito es solo dónde queda guardado: por ejemplo, 500 para la obra A y 500 para la obra B, todo en el depósito central."
+      : "Cada cantidad se imputa al centro de costos que corresponde a su depósito."; };
+  m.querySelectorAll("input[name=rModo]").forEach(r => r.onchange = pintarModo);
+  const wireFila = tr => { const b = tr.querySelector(".rDiv"); if(b) b.onclick = () => {
+      const it = (o.items||[]).find(i => i.lid === tr.dataset.l); tr.insertAdjacentHTML("afterend", filaRemito(o, it, tr.querySelector(".rDepSel") ? tr.querySelector(".rDepSel").value : tr.dataset.d, "—", "0", "", true));
+      const nueva = tr.nextElementSibling; wireFila(nueva); pintarModo(); nueva.querySelector(".rq").focus(); };
+    const x = tr.querySelector(".rQuitar"); if(x) x.onclick = () => tr.remove();
+    const ds = tr.querySelector(".rDepSel"); if(ds) ds.onchange = () => { const c = tr.querySelector(".rCC"); c.dataset.def = centroDeParte(o, (o.items||[]).find(i => i.lid === tr.dataset.l), ds.value); if(!modoNo()) c.value = c.dataset.def; }; };
+  m.querySelectorAll("tr.rFila").forEach(wireFila);
+  pintarModo();
   m.querySelectorAll(".rOtro").forEach(sel => sel.onchange = () => { if(!sel.value) return;
-    const tr = sel.closest("tr"); tr.insertAdjacentHTML("beforebegin", '<tr><td style="padding-left:22px">'+esc(nombreDe("depositos", sel.value))+'</td><td class="n">—</td><td class="n">0</td><td><input class="rq" data-l="'+esc(sel.dataset.l)+'" data-d="'+esc(sel.value)+'" inputmode="decimal" value="" style="text-align:right"></td></tr>');
+    const tr = sel.closest("tr"), it = (o.items||[]).find(i => i.lid === sel.dataset.l);
+    tr.insertAdjacentHTML("beforebegin", filaRemito(o, it, sel.value, "—", "0", "", false)); wireFila(tr.previousElementSibling); pintarModo();
     sel.querySelector('option[value="'+sel.value+'"]').remove(); sel.value = ""; });
   m.querySelector("#mSi").onclick = async () => {
     const numero = m.querySelector("#rNum").value.trim(); if(!numero){ toast("Indicá el número del remito o la factura", true); return; }
-    const cantidades = {}, dist = {};
-    m.querySelectorAll(".rq").forEach(i => { const v = numIn(i.value); if(v > 0){ cantidades[i.dataset.l] = (cantidades[i.dataset.l]||0) + v; (dist[i.dataset.l] = dist[i.dataset.l] || {})[i.dataset.d] = v; } });
+    const cantidades = {}, dist = {}, reparto = {}, no = modoNo(); let sinCentro = false, sinDep = false;
+    m.querySelectorAll("tr.rFila").forEach(tr => { const v = numIn(tr.querySelector(".rq").value); if(!(v > 0)) return;
+      const l = tr.dataset.l, d = tr.querySelector(".rDepSel") ? tr.querySelector(".rDepSel").value : tr.dataset.d, c = tr.querySelector(".rCC").value;
+      if(tr.querySelector(".rDepSel") && !d) sinDep = true;
+      if(no && !c) sinCentro = true;
+      cantidades[l] = (cantidades[l]||0) + v; (dist[l] = dist[l] || {})[d] = ((dist[l]||{})[d] || 0) + v;
+      (reparto[l] = reparto[l] || []).push({ q: v, c, d }); });
     if(!Object.keys(cantidades).length){ toast("No cargaste ninguna cantidad recibida", true); return; }
+    if(sinDep){ toast("Elegí el depósito de cada parte que dividiste", true); return; }
+    if(sinCentro){ toast("Elegí el centro de costos de cada cantidad", true); return; }
     const crit = m.querySelector("input[name=rCrit]:checked"); if(!crit){ toast("Respondé si es un proveedor crítico", true); return; }
     let evaluacion = { critico: false };
     if(crit.value === "si"){ const e = leerEnc(); if(EVAL_PREGUNTAS.some(q => !e[q.k])){ toast("Completá las 3 preguntas de la evaluación del proveedor", true); return; }
       const p = puntajeEval(e); evaluacion = Object.assign({ critico: true }, e, { puntaje: p, estado: estadoEval(p), por: quien() }); }
-    const r = { id: uid("r"), tipo: m.querySelector("input[name=rt]:checked").value, numero, fecha: m.querySelector("#rFecha").value || hoy(), recibio: m.querySelector("#rRec").value.trim() || quien(), obs: m.querySelector("#rObs").value.trim(), cantidades, dist, cargado: ahora() , evaluacion, cargado: ahora() };
+    const r = { id: uid("r"), tipo: m.querySelector("input[name=rt]:checked").value, numero, fecha: m.querySelector("#rFecha").value || hoy(), recibio: m.querySelector("#rRec").value.trim() || quien(), obs: m.querySelector("#rObs").value.trim(), cantidades, dist, cargado: ahora(), evaluacion };
+    if(no) r.reparto = reparto;
     const obj = JSON.parse(JSON.stringify(o)); (obj.recepciones = obj.recepciones || []).push(r); obj.log.push({fecha:ahora(),por:quien(),accion:"Cargó "+r.tipo+" N° "+numero});
     await guardarDoc("ordenes", obj); cerrarModal(); toast((r.tipo==="factura"?"Factura":"Remito")+" cargado"+(evaluacion.critico ? " · "+evaluacion.estado : "")); render();
   };
