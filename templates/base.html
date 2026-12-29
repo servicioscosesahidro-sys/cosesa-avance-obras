@@ -47,6 +47,7 @@
         {% elif current_user['rol'] == 'cosesa' %}OPERADOR COSESA
         {% else %}CLIENTE{% endif %}
       </span>
+      <a href="{{ url_for('mi_clave') }}" title="Cambiar mi contraseña">🔑 Mi contraseña</a>
       <a class="logout-link" href="{{ url_for('logout') }}">Cerrar sesión</a>
     </div>
   </nav>

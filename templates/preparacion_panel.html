@@ -1032,6 +1032,7 @@ function renderUserBadge(){
   el.innerHTML = `
     <span class="role-tag${isAdmin?"":" user"}">${isAdmin?"Admin":"Operador"}</span>
     <span class="uname">${escapeHtml(currentUser.nombre)}</span>
+    <a href="/mi-clave" style="margin-right:10px">Mi contraseña</a>
     <a id="logoutBtn" href="${escapeHtml(SERVER.urls.logout || "/logout")}">Salir</a>
   `;
 }

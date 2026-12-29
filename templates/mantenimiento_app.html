@@ -847,6 +847,7 @@ function renderSidebarNav(){
     document.getElementById("sidebarFoot").innerHTML =
       '<div class="avatar">'+initials(u.nombre)+'</div>'+
       '<div class="who"><b title="'+escapeHtml(u.nombre)+'">'+escapeHtml(u.nombre)+'</b><span class="role-pill '+u.rol+'"><svg style="width:10px;height:10px;"><use href="#'+(u.rol==="admin"?"i-check-circle":"i-user")+'"/></svg>'+ROLE_LABEL[u.rol]+'</span></div>'+
+      '<a class="logout-btn" href="/mi-clave" title="Cambiar mi contraseña" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center;">🔑</a>'+
       '<button class="logout-btn" id="logoutBtn" title="Cerrar sesión de la plataforma"><svg><use href="#i-arrow-left"/></svg></button>';
     var lb = document.getElementById("logoutBtn");
     if(lb) lb.onclick = doLogout;

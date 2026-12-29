@@ -56,6 +56,10 @@ def _migrate_schema(conn):
     if not _column_exists(conn, "usuarios", "permisos"):
         conn.execute("ALTER TABLE usuarios ADD COLUMN permisos TEXT")
         changed = True
+    # 1 = el administrador le puso una contraseña nueva y tiene que cambiarla al entrar
+    if not _column_exists(conn, "usuarios", "cambiar_clave"):
+        conn.execute("ALTER TABLE usuarios ADD COLUMN cambiar_clave INTEGER NOT NULL DEFAULT 0")
+        changed = True
 
     if not _column_exists(conn, "items", "orden"):
         conn.execute("ALTER TABLE items ADD COLUMN orden INTEGER NOT NULL DEFAULT 0")

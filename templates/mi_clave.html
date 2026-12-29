@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Mi contraseña · Plataforma COSESA{% endblock %}
+{% block content %}
+<div class="card" style="max-width:460px;margin:30px auto;">
+  <h2 style="margin-top:0">Cambiar mi contraseña</h2>
+  {% if forzada %}
+  <div class="flash flash-error" style="margin-bottom:12px">El administrador te puso una contraseña provisoria. Elegí una nueva para seguir usando la plataforma.</div>
+  {% endif %}
+  <p style="color:#667" style="margin-top:0">Usuario: <b>{{ current_user['username'] }}</b> (el usuario no se puede cambiar; si hace falta, pedíselo al administrador).</p>
+  <form method="post" autocomplete="off">
+    <label>Contraseña actual</label>
+    <input type="password" name="actual" required autocomplete="current-password">
+    <label>Contraseña nueva <span style="color:#667" style="font-weight:400">(mínimo 6 caracteres)</span></label>
+    <input type="password" name="nueva" required minlength="6" autocomplete="new-password">
+    <label>Repetí la contraseña nueva</label>
+    <input type="password" name="repetir" required minlength="6" autocomplete="new-password">
+    <div style="margin-top:14px;display:flex;gap:8px;">
+      <button type="submit" class="btn">Guardar contraseña</button>
+      {% if not forzada %}<a class="btn btn-outline" href="{{ url_for('plataforma_inicio') if current_user['rol'] in ('cosesa','cosesa_admin') else url_for('cliente_dashboard') }}">Cancelar</a>{% else %}<a class="btn btn-outline" href="{{ url_for('logout') }}">Salir</a>{% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

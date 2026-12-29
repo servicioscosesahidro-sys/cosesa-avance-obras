@@ -368,11 +368,22 @@ def login_required(role=None):
                 if request.method == "GET" and not request.path.startswith(("/static", "/login")) and "/api/" not in request.path:
                     return redirect(url_for("login", next=request.full_path.rstrip("?")))
                 return redirect(url_for("login"))
+            # Contraseña provisoria puesta por el administrador: primero hay que cambiarla
+            if _debe_cambiar_clave(user) and request.endpoint not in ("mi_clave", "logout") \
+                    and request.method == "GET" and "/api/" not in request.path:
+                return redirect(url_for("mi_clave"))
             if allowed_roles and user["rol"] not in allowed_roles:
                 abort(403)
             return view(*args, **kwargs)
         return wrapped
     return decorator
+
+
+def _debe_cambiar_clave(user):
+    try:
+        return bool(user["cambiar_clave"])
+    except (IndexError, KeyError):
+        return False
 
 
 # Roles de "lado COSESA" (operador y administrador) que pueden ver/cargar información.
@@ -1299,12 +1310,43 @@ def login():
         if user and check_password_hash(user["password_hash"], password):
             session.clear()
             session["user_id"] = user["id"]
+            if _debe_cambiar_clave(user):
+                return redirect(url_for("mi_clave"))
             nxt = request.args.get("next", "")
             if user["rol"] in COSESA_ROLES and nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt:
                 return redirect(nxt)
             return redirect(url_for("plataforma_inicio") if user["rol"] in COSESA_ROLES else url_for("cliente_dashboard"))
         flash("Usuario o contraseña incorrectos.", "error")
     return render_template("login.html")
+
+
+@app.route("/mi-clave", methods=["GET", "POST"])
+@login_required()
+def mi_clave():
+    """Cada usuario cambia su propia contraseña (el nombre de usuario no se toca)."""
+    user = get_current_user()
+    forzada = _debe_cambiar_clave(user)
+    if request.method == "POST":
+        actual = request.form.get("actual", "")
+        nueva = request.form.get("nueva", "")
+        repetir = request.form.get("repetir", "")
+        if not check_password_hash(user["password_hash"], actual):
+            flash("La contraseña actual no es correcta.", "error")
+        elif len(nueva) < 6:
+            flash("La contraseña nueva tiene que tener al menos 6 caracteres.", "error")
+        elif nueva != repetir:
+            flash("Las dos contraseñas nuevas no coinciden.", "error")
+        elif nueva == actual:
+            flash("La contraseña nueva tiene que ser distinta de la actual.", "error")
+        else:
+            db = get_db()
+            db.execute("UPDATE usuarios SET password_hash = ?, cambiar_clave = 0 WHERE id = ?",
+                       (generate_password_hash(nueva), user["id"]))
+            db.commit()
+            db.close()
+            flash("Listo: cambiaste tu contraseña.", "success")
+            return redirect(url_for("plataforma_inicio") if user["rol"] in COSESA_ROLES else url_for("cliente_dashboard"))
+    return render_template("mi_clave.html", forzada=forzada)
 
 
 @app.route("/logout")
@@ -1429,8 +1471,9 @@ def editar_usuario_cosesa(usuario_id):
                 (nombre, username, rol, obras_todas, permisos_txt, usuario_id),
             )
             if password:
-                db.execute("UPDATE usuarios SET password_hash = ? WHERE id = ?",
-                           (generate_password_hash(password), usuario_id))
+                db.execute("UPDATE usuarios SET password_hash = ?, cambiar_clave = ? WHERE id = ?",
+                           (generate_password_hash(password),
+                            1 if (request.form.get("pedir_cambio") and usuario_id != yo["id"]) else 0, usuario_id))
             set_obras_asignadas(db, usuario_id, obra_ids if not obras_todas else [])
             db.commit()
             flash(f"Usuario '{username}' actualizado.", "success")
@@ -1547,8 +1590,9 @@ def editar_usuario_cliente(usuario_id):
         try:
             if password:
                 db.execute(
-                    "UPDATE usuarios SET nombre = ?, username = ?, cliente_id = ?, secciones = ?, password_hash = ? WHERE id = ?",
-                    (nombre, username, cliente_id, secciones_txt, generate_password_hash(password), usuario_id),
+                    "UPDATE usuarios SET nombre = ?, username = ?, cliente_id = ?, secciones = ?, password_hash = ?, cambiar_clave = ? WHERE id = ?",
+                    (nombre, username, cliente_id, secciones_txt, generate_password_hash(password),
+                     1 if request.form.get("pedir_cambio") else 0, usuario_id),
                 )
             else:
                 db.execute(

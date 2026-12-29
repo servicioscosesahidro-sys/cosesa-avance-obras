@@ -23,7 +23,9 @@
     <div class="field-inline">
       <div>
         <label>Nueva contraseña (opcional)</label>
-        <input type="password" name="password" placeholder="Dejar vacío para no cambiarla">
+        <input type="text" name="password" placeholder="Dejar vacío para no cambiarla" autocomplete="new-password">{% if not es_yo %}
+        <label style="display:flex;align-items:center;gap:6px;font-weight:400;margin-top:6px;font-size:13px"><input type="checkbox" name="pedir_cambio" value="1" checked style="width:auto"> Pedirle que la cambie cuando entre</label>
+        <div class="hint" style="font-size:12px;color:#667">Por seguridad las contraseñas se guardan cifradas y nadie puede verlas, ni el administrador. Si alguien se la olvida, ponele una nueva acá y pasásela.</div>{% endif %}
       </div>
       <div>
         <label>Rol</label>
