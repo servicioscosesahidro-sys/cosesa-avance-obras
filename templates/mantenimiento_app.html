@@ -714,15 +714,31 @@ function loadState(){
     if(!res.d.doc || sembrado){ return saveState(); }
   });
 }
+/* Trae los cambios de otros usuarios cada 30 s. Solo vuelve a dibujar la
+   pantalla si de verdad cambió algo, nunca mientras estás escribiendo o tenés
+   un formulario a medio cargar, y sin moverte de donde estabas. */
+var formSucio = false;          // hay algo tipeado en la pantalla que todavía no se guardó/aplicó
+var novedadesPendientes = false; // llegaron datos nuevos pero no se redibujó para no borrar lo tuyo
+document.addEventListener("input", function(e){ if(e.target.closest && e.target.closest("#view")) formSucio = true; }, true);
+document.addEventListener("change", function(e){ if(e.target.closest && e.target.closest("#view")) formSucio = true; }, true);
+function firmaSolicitudes(){ try{ return JSON.stringify(SOLICITUDES); }catch(e){ return String(Math.random()); } }
 function refrescarDesdeServidor(){
   if(pendingSaves>0 || document.getElementById("modalRoot").innerHTML.trim()!=="") return;
   var ae = document.activeElement;
-  if(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName) && route.view!=="solicitudes") return;
+  if(ae && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return;
   apiJSON("GET", API+"/estado").then(function(res){
     if(!res.d.ok || pendingSaves>0) return;
     var cambio = res.d.version !== serverVersion;
     if(cambio){ serverVersion = res.d.version; state = normalizeState(res.d.doc); delete state.__sembrado; }
-    cargarSolicitudes().then(function(){ if(route.view!=="generar" && route.view!=="orden") render(); });
+    var antesSol = firmaSolicitudes();
+    cargarSolicitudes().then(function(){
+      if(!cambio && firmaSolicitudes()===antesSol) return;        // no cambió nada: no se toca la pantalla
+      var ocupado = formSucio || route.view==="generar" || route.view==="orden" ||
+                    document.getElementById("modalRoot").innerHTML.trim()!=="" ||
+                    (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName));
+      if(ocupado){ novedadesPendientes = true; setSync("", "Hay datos nuevos"); return; }
+      render({ fondo:true });
+    });
   });
 }
 
@@ -3373,7 +3389,12 @@ function openAsignarPlanModal(id){
 }
 
 /* ================= RENDER DISPATCH ================= */
-function render(){
+var ultimaVistaDibujada = null;
+function render(opts){
+  opts = opts || {};
+  var yAntes = window.scrollY;
+  var claveVista = route.view+"|"+(route.params.id||"")+"|"+(route.params.sub||"");
+  var cambioDeVista = claveVista !== ultimaVistaDibujada;
   renderSidebarNav();
   var resetB = document.getElementById("resetBtn");
   if(resetB) resetB.style.display = isAdmin() ? "" : "none";
@@ -3396,7 +3417,13 @@ function render(){
 
   document.querySelectorAll(".nav-item").forEach(function(b){ b.classList.toggle("active", b.dataset.nav===route.view || (route.view==="orden" && b.dataset.nav==="solicitudes") || (route.view==="ot" && b.dataset.nav==="historial")); });
   updateAlertDot();
-  window.scrollTo(0,0);
+  formSucio = false;
+  if(novedadesPendientes){ novedadesPendientes = false; if(pendingSaves<=0) setSync("", "Guardado"); }
+  /* Solo se sube al principio cuando cambiás de sección; si se redibuja la
+     misma pantalla (después de guardar o por datos nuevos) te quedás donde estabas. */
+  if(cambioDeVista && !opts.fondo) window.scrollTo(0,0);
+  else window.scrollTo(0, yAntes);
+  ultimaVistaDibujada = (route.view+"|"+(route.params.id||"")+"|"+(route.params.sub||""));
 }
 function updateAlertDot(){
   var c = counts();
